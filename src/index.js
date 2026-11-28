@@ -128,6 +128,8 @@ async function readJson(request) {
 function publicConfig(env) {
   return {
     ssoClientId: clientId(env),
+    // Optional: lets a person connect their own Google Drive (private files and folders), see public/drive.js.
+    driveClientId: env.GOOGLE_CLIENT_ID || '',
     strongWeight: STRONG_WEIGHT,
     maxUploadBytes: MAX_UPLOAD_BYTES,
     // A link to a YouTube video can be transcribed when a download service is connected (src/youtube.js).

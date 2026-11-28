@@ -2,7 +2,11 @@
 // one after the other, shown as a folder and kept in the history as a folder).
 //
 // Everything heavy is the same as for a chosen file (app.js: transcribeCore); the server only lists and hands over the
-// bytes (src/drive.js).
+// bytes (src/drive.js) for what is shared with "anyone with the link".
+//
+// For what is private, a person can connect their own Google account (read-only access to their Drive, granted in
+// Google's own window, needs config.driveClientId): then the browser talks to Google's Drive API directly with that
+// access token, and nothing about the Drive passes through or is kept by this site.
 
 export function initDrive(ctx) {
   const { $, el } = ctx;
@@ -27,24 +31,146 @@ export function initDrive(ctx) {
   const headers = async () => ({ Authorization: 'Bearer ' + (await ctx.getToken()) });
   const mb = n => (n / 1048576).toFixed(1);
 
+
+  // ----- the person's own Drive (Google sign-in in the browser; the token stays in memory)
+
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const FOLDER = 'application/vnd.google-apps.folder';
+  const MEDIA = /\.(mp3|m4a|m4b|wav|ogg|oga|opus|flac|aac|wma|amr|awb|3gp|3ga|aif|aiff|caf|ac3|mka|mp4|mov|webm|mkv|avi|wmv|flv|mpeg|mpg)$/i;
+  let token = null; // { value, until }
+
+  const idOf = link => {
+    try {
+      const u = new URL(link);
+      return u.pathname.match(/\/(?:folders|d)\/([\w-]{10,})/)?.[1] || u.searchParams.get('id') || null;
+    } catch { return null; }
+  };
+
+  function loadGoogle() {
+    if (window.google?.accounts?.oauth2) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('לא הצלחנו לטעון את ההתחברות של Google'));
+      document.head.append(s);
+    });
+  }
+
+  // Google's own window asks for read-only access to the Drive; the answer is a token that lasts about an hour.
+  async function connect() {
+    await loadGoogle();
+    return new Promise((resolve, reject) => {
+      const client = window.google.accounts.oauth2.initTokenClient({
+        client_id: ctx.clientId(),
+        scope: 'https://www.googleapis.com/auth/drive.readonly',
+        callback: r => {
+          if (r.error || !r.access_token) return reject(new Error(r.error === 'access_denied' ? 'לא אושרה גישה ל-Drive' : 'החיבור ל-Google Drive נכשל'));
+          token = { value: r.access_token, until: Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000 };
+          resolve();
+        },
+        error_callback: () => reject(new Error('החלון של Google נסגר לפני שהסתיים החיבור')),
+      });
+      client.requestAccessToken();
+    });
+  }
+
+  const connected = () => !!token && token.until > Date.now();
+
+  async function gfetch(url) {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token.value } });
+    if (res.status === 401) { token = null; throw Object.assign(new Error('החיבור ל-Drive פג. לחצו על "חיבור ל-Google Drive שלי" שוב'), { reconnect: true }); }
+    if (res.status === 403 || res.status === 404) throw new Error('לחשבון ש-Google חיברה אין גישה לקישור הזה. התחברו עם החשבון שיש לו גישה');
+    if (!res.ok) throw new Error('Google Drive לא ענה כמו שצריך. נסו שוב');
+    return res;
+  }
+
+  // The same answer the server gives for a public link: { kind, title, files: [{ id, name, size, path, direct }] }.
+  async function listDirect(link) {
+    const id = idOf(link);
+    if (!id) throw new Error('זה לא נראה כמו קישור לקובץ או לתיקייה ב-Google Drive');
+    const meta = await (await gfetch(`${API}/${id}?fields=id,name,mimeType,size&supportsAllDrives=true`)).json();
+    if (meta.mimeType !== FOLDER) {
+      if (!/^(audio|video)\//.test(meta.mimeType) && !MEDIA.test(meta.name)) throw new Error('זה לא קובץ אודיו או וידאו');
+      return { kind: 'file', title: meta.name, files: [{ id, name: meta.name, size: Number(meta.size) || 0, path: '', direct: true }] };
+    }
+    const files = [];
+    let truncated = false;
+    const walk = async (folderId, depth, path) => {
+      let page = '';
+      do {
+        const q = new URLSearchParams({
+          q: `'${folderId}' in parents and trashed = false`, pageSize: '200', orderBy: 'name', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
+          fields: 'nextPageToken,files(id,name,mimeType,size)',
+        });
+        if (page) q.set('pageToken', page);
+        const data = await (await gfetch(`${API}?${q}`)).json();
+        const subs = [];
+        for (const f of data.files || []) {
+          if (f.mimeType === FOLDER) subs.push(f);
+          else if (/^(audio|video)\//.test(f.mimeType) || MEDIA.test(f.name)) {
+            if (files.length >= 200) { truncated = true; continue; }
+            files.push({ id: f.id, name: f.name, size: Number(f.size) || 0, path, direct: true });
+          }
+        }
+        if (depth < 4) for (const sub of subs) await walk(sub.id, depth + 1, path ? `${path}/${sub.name}` : sub.name);
+        page = data.nextPageToken;
+      } while (page);
+    };
+    await walk(id, 0, '');
+    if (!files.length) throw new Error('לא נמצאו בתיקייה קובצי אודיו או וידאו');
+    return { kind: 'folder', title: meta.name, files, truncated };
+  }
+
+  // Offered when the server could not open the link (it is not shared with everyone).
+  function offerConnect(text) {
+    if (!ctx.clientId()) return false;
+    $('driveConnectText').textContent = text;
+    $('driveConnectRow').hidden = false;
+    $('driveConnectRow').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return true;
+  }
+
+  $('driveConnect').onclick = async () => {
+    $('driveConnect').disabled = true;
+    try {
+      await connect();
+      $('driveConnectRow').hidden = true;
+      if ($('driveUrl').value.trim()) await fetchLink(true);
+      else ctx.toast('מחובר. אפשר להמשיך לתמלל את הנותרים');
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      $('driveConnect').disabled = false;
+    }
+  };
+
   async function getJson(path) {
     const res = await fetch(path, { headers: await headers() });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 401) ctx.login();
-      throw Object.assign(new Error(data.message || 'לא הצלחנו לקרוא את הקישור'), { quota: data.error === 'quota' });
+      throw Object.assign(new Error(data.message || 'לא הצלחנו לקרוא את הקישור'), { quota: data.error === 'quota', status: res.status });
     }
     return data;
   }
 
   // The file's bytes, as a File the page can prepare like one the user chose.
   async function download(f, onProgress) {
+    if (f.direct) {
+      if (!connected()) throw Object.assign(new Error('החיבור ל-Drive פג. לחצו על "חיבור ל-Google Drive שלי" שוב'), { reconnect: true });
+      return readFile(await gfetch(`${API}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true`), f, onProgress);
+    }
     const res = await fetch('/api/drive/file?id=' + encodeURIComponent(f.id), { headers: await headers() });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) ctx.login();
       throw Object.assign(new Error(data.message || 'לא הצלחנו להביא את הקובץ'), { quota: data.error === 'quota' });
     }
+    return readFile(res, f, onProgress);
+  }
+
+  async function readFile(res, f, onProgress) {
     const parts = [];
     let got = 0;
     const reader = res.body.getReader();
@@ -60,15 +186,26 @@ export function initDrive(ctx) {
     return new File(parts, name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'audio', { type: res.headers.get('content-type') || '' });
   }
 
-  async function fetchLink() {
+  async function fetchLink(retry) {
     const link = $('driveUrl').value.trim();
     if (!link || ctx.isBusy() || running) return;
+    $('driveConnectRow').hidden = true;
     $('driveBtn').disabled = true;
     $('workError').hidden = true;
     $('driveError').hidden = true;
     ctx.setProgress(5, 'בודק את הקישור…');
     try {
-      const data = await getJson('/api/drive/list?url=' + encodeURIComponent(link));
+      let data;
+      if (connected()) data = await listDirect(link); // already connected: the person's own access covers public and private
+      else {
+        try { data = await getJson('/api/drive/list?url=' + encodeURIComponent(link)); } catch (e) {
+          if (e.status === 422 && offerConnect('הקישור לא נפתח כי הוא לא משותף לכולם. אם יש לכם גישה אליו, אפשר לחבר את ה-Google Drive שלכם (קריאה בלבד).')) {
+            $('progress').hidden = true;
+            return;
+          }
+          throw e;
+        }
+      }
       if (data.kind === 'file') {
         const f = data.files[0];
         const file = await download(f, got => ctx.setProgress(5 + Math.min(90, got / 1048576), `מוריד… ${mb(got)} MB`));
@@ -195,6 +332,7 @@ export function initDrive(ctx) {
         } catch (e) {
           if (!item.text) item.status = '⚠️ ' + (e.message || 'נכשל');
           failed++;
+          if (e.reconnect) { todo.slice(n + 1).forEach(i => { i.status = 'לא תומלל (החיבור פג)'; }); offerConnect('החיבור ל-Drive פג. חברו שוב כדי להמשיך (מה שכבר תומלל נשמר).'); fail(e.message); break; }
           if (e.quota) { todo.slice(n + 1).forEach(i => { i.status = 'לא תומלל (נגמרו הדקות)'; }); fail(e.message); break; }
         }
         render();

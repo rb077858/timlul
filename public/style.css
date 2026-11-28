@@ -283,6 +283,8 @@ textarea {
 .history-folder { list-style: none; margin: 0; padding: 4px 0 0; padding-inline-start: 18px; flex: 1 1 100%; border-inline-start: 3px solid var(--mark); }
 .history-folder[hidden] { display: none; }
 .history .history-folder li { padding: 8px 0 8px 8px; border-top: 1px solid var(--rule); }
+.drive-connect { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding: 12px 14px; background: var(--mark-soft); border-inline-start: 4px solid var(--ink); }
+.drive-connect[hidden] { display: none; }
 .drive-list { list-style: none; margin: 14px 0 0; padding: 0; }
 .drive-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
 .drive-list li:first-child { border-top: 0; }
