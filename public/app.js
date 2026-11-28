@@ -420,7 +420,7 @@ function bindWorkspace() {
   initDrive({
     $, el, toast, showError, setProgress, pickFile, transcribeCore, keepAwake, refreshMe, openTranscript, saveFolder,
     exportFolder: (name, items) => exportFolder(name, items).catch(e => { toast('לא הצלחנו ליצור את הקובץ'); console.error(e); }),
-    getToken: () => auth.getToken(), login: () => auth.login(), clientId: () => config?.driveClientId || '',
+    getToken: () => auth.getToken(), login: () => auth.login(), clientId: () => config?.driveClientId || '', picker: () => config?.drivePicker || null,
     isBusy: () => busy, setBusy: v => { busy = v; $('startBtn').disabled = v || !currentFile; },
   });
   $('ytBtn').onclick = fetchYoutube;

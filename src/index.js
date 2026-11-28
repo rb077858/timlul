@@ -130,6 +130,8 @@ function publicConfig(env) {
     ssoClientId: clientId(env),
     // Optional: lets a person connect their own Google Drive (private files and folders), see public/drive.js.
     driveClientId: env.GOOGLE_CLIENT_ID || '',
+    // For everyone: pick files in Google's own window (drive.file access, no Google verification needed).
+    drivePicker: env.GOOGLE_PICKER_CLIENT_ID && env.GOOGLE_PICKER_KEY ? { clientId: env.GOOGLE_PICKER_CLIENT_ID, key: env.GOOGLE_PICKER_KEY } : null,
     strongWeight: STRONG_WEIGHT,
     maxUploadBytes: MAX_UPLOAD_BYTES,
     // A link to a YouTube video can be transcribed when a download service is connected (src/youtube.js).

@@ -77,9 +77,79 @@ export function initDrive(ctx) {
 
   const connected = () => !!token && token.until > Date.now();
 
-  async function gfetch(url) {
-    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token.value } });
-    if (res.status === 401) { token = null; throw Object.assign(new Error('החיבור ל-Drive פג. לחצו על "חיבור ל-Google Drive שלי" שוב'), { reconnect: true }); }
+  // ----- picking files in Google's own window (scope drive.file: the site only gets what the person picks; open to everyone)
+
+  let pickToken = null;
+  const loadScript = src => new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('לא הצלחנו לטעון את חלון הבחירה של Google'));
+    document.head.append(s);
+  });
+
+  async function pickFromDrive() {
+    const cfg = ctx.picker();
+    if (!cfg) return;
+    await loadGoogle();
+    if (!pickToken || pickToken.until < Date.now()) {
+      pickToken = await new Promise((resolve, reject) => {
+        window.google.accounts.oauth2.initTokenClient({
+          client_id: cfg.clientId,
+          scope: 'https://www.googleapis.com/auth/drive.file',
+          callback: r => (r.error || !r.access_token
+            ? reject(new Error(r.error === 'access_denied' ? 'לא אושרה גישה ל-Drive' : 'החיבור ל-Google Drive נכשל'))
+            : resolve({ value: r.access_token, until: Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000 })),
+          error_callback: () => reject(new Error('החלון של Google נסגר לפני שהסתיים החיבור')),
+        }).requestAccessToken();
+      });
+    }
+    if (!window.gapi?.load) await loadScript('https://apis.google.com/js/api.js');
+    await new Promise(r => window.gapi.load('picker', { callback: r }));
+    const g = window.google.picker;
+    const docs = await new Promise(resolve => {
+      const mine = new g.DocsView(g.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(false).setLabel('ה-Drive שלי');
+      const shared = new g.DocsView(g.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(false).setOwnedByMe(false).setLabel('שותפו איתי');
+      new g.PickerBuilder()
+        .addView(mine).addView(shared)
+        .enableFeature(g.Feature.MULTISELECT_ENABLED)
+        .setOAuthToken(pickToken.value).setDeveloperKey(cfg.key)
+        .setAppId(String(cfg.clientId).split('-')[0]) // the project number: what gives the site access to the picked files
+        .setLocale('he')
+        .setCallback(d => { if (d.action === g.Action.PICKED) resolve(d.docs || []); else if (d.action === g.Action.CANCEL) resolve(null); })
+        .build().setVisible(true);
+    });
+    if (!docs) return;
+    const files = docs.filter(d => /^(audio|video)\//.test(d.mimeType || '') || MEDIA.test(d.name || ''))
+      .map(d => ({ id: d.id, name: d.name, size: Number(d.sizeBytes) || 0, path: '', direct: true, via: 'pick' }));
+    if (!files.length) return fail('מבין מה שנבחר אין קובצי אודיו או וידאו');
+    $('driveError').hidden = true;
+    $('workError').hidden = true;
+    if (files.length === 1 && !folder) {
+      const file = await download(files[0], got => ctx.setProgress(5 + Math.min(90, got / 1048576), `מוריד… ${mb(got)} MB`));
+      ctx.pickFile(file);
+      $('fileInfo').textContent = `${file.name} · ${mb(file.size)} MB · מ-Google Drive`;
+      $('progress').hidden = true;
+      return;
+    }
+    collapsed.clear();
+    folder = { key: 'pick:' + Date.now(), name: 'קבצים מה-Drive שלי', truncated: false, items: files.map(file => ({ file, on: true, status: '' })) };
+    render();
+    $('driveCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  $('drivePick').onclick = async () => {
+    if (ctx.isBusy() || running) return;
+    $('drivePick').disabled = true;
+    try { await pickFromDrive(); } catch (e) { $('progress').hidden = true; fail(e.message || 'הבחירה נכשלה'); } finally { $('drivePick').disabled = false; }
+  };
+  $('drivePickRow').hidden = !ctx.picker();
+
+  async function gfetch(url, tk = token) {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + tk.value } });
+    if (res.status === 401) {
+      const picked = tk === pickToken;
+      if (picked) pickToken = null; else token = null;
+      throw Object.assign(new Error(picked ? 'החיבור ל-Drive פג. לחצו שוב על "בחירת קבצים מה-Drive שלי" ובחרו מחדש' : 'החיבור ל-Drive פג. לחצו על "חיבור ל-Google Drive שלי" שוב'), { reconnect: !picked });
+    }
     if (res.status === 403 || res.status === 404) throw new Error('לחשבון ש-Google חיברה אין גישה לקישור הזה. התחברו עם החשבון שיש לו גישה');
     if (!res.ok) throw new Error('Google Drive לא ענה כמו שצריך. נסו שוב');
     return res;
@@ -158,8 +228,9 @@ export function initDrive(ctx) {
   // The file's bytes, as a File the page can prepare like one the user chose.
   async function download(f, onProgress) {
     if (f.direct) {
-      if (!connected()) throw Object.assign(new Error('החיבור ל-Drive פג. לחצו על "חיבור ל-Google Drive שלי" שוב'), { reconnect: true });
-      return readFile(await gfetch(`${API}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true`), f, onProgress);
+      const tk = f.via === 'pick' ? pickToken : token;
+      if (!tk || tk.until < Date.now()) throw Object.assign(new Error('החיבור ל-Drive פג. ' + (f.via === 'pick' ? 'לחצו שוב על "בחירת קבצים מה-Drive שלי" ובחרו מחדש' : 'לחצו על "חיבור ל-Google Drive שלי" שוב')), { reconnect: f.via !== 'pick' });
+      return readFile(await gfetch(`${API}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true`, tk), f, onProgress);
     }
     const res = await fetch('/api/drive/file?id=' + encodeURIComponent(f.id), { headers: await headers() });
     if (!res.ok) {
