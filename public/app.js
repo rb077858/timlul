@@ -1,6 +1,7 @@
 import { decodeToMono, planChunks, encodeWav } from './audio.js';
 import { initSummary } from './summary.js';
-import { buildDoc, exportDoc, speakersOf, SPEAKER_COLORS } from './export.js';
+import { buildDoc, exportDoc, exportFolder, speakersOf, SPEAKER_COLORS } from './export.js';
+import { initDrive } from './drive.js';
 import { transcribeBySpeaker } from './speakers.js';
 import { initTranslate } from './translate.js';
 
@@ -416,6 +417,12 @@ function bindWorkspace() {
   bindExport($('exportMenu'), () => buildDoc('transcript', $('resultText').value, { title: $('resultText').dataset.name || 'תמלול', seconds: Number($('resultText').dataset.seconds) || 0 }));
   $('resultText').addEventListener('change', renderSpeakers);
   $('diarize').onchange = syncModelChoice;
+  initDrive({
+    $, el, toast, showError, setProgress, pickFile, transcribeCore, keepAwake, refreshMe, openTranscript, saveFolder,
+    exportFolder: (name, items) => exportFolder(name, items).catch(e => { toast('לא הצלחנו ליצור את הקובץ'); console.error(e); }),
+    getToken: () => auth.getToken(), login: () => auth.login(),
+    isBusy: () => busy, setBusy: v => { busy = v; $('startBtn').disabled = v || !currentFile; },
+  });
   $('ytBtn').onclick = fetchYoutube;
   $('ytUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fetchYoutube(); } });
   $('copyBtn').onclick = async () => {
@@ -462,82 +469,12 @@ async function start() {
   $('startBtn').disabled = true;
   $('workError').hidden = true;
   $('resultCard').hidden = true;
-  let wakeLock = null;
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not supported */ }
-
+  const wakeLock = await keepAwake();
   try {
-    const bySpeaker = $('diarize').checked && !$('diarize').disabled;
-    const kind = bySpeaker ? 'strong' : document.querySelector('input[name="model"]:checked').value;
-    const lang = $('lang').value;
-    const hint = $('hint').value.trim();
-    const weight = kind === 'strong' ? config.strongWeight : 1;
-
-    setProgress(2, 'מכין את הקובץ… (בקבצים גדולים זה יכול לקחת דקה)');
-    await new Promise(r => setTimeout(r, 30));
-    let samples;
-    try {
-      samples = await decodeToMono(currentFile, { onStatus: text => setProgress(3, text) });
-    } catch (e) {
-      console.error('decoding failed:', e);
-      throw new Error(e instanceof RangeError
-        ? 'הקובץ גדול מדי לעיבוד במכשיר הזה. נסו קובץ אודיו (MP3/M4A) או מחשב.'
-        : 'לא הצלחנו לקרוא את הקובץ. ודאו שזה קובץ אודיו או וידאו תקין, או המירו אותו ל-MP3.');
-    }
-
-    const chunks = planChunks(samples);
-    const totalSeconds = chunks.reduce((s, c) => s + c.seconds, 0);
-    if (!chunks.length) throw new Error('לא נמצא דיבור בקובץ.');
-    const needed = (totalSeconds / 60) * weight;
-
-    await refreshMe();
-    if (me && !me.unlimited && needed > me.remaining + 0.01) {
-      throw new Error(`הקובץ צריך ${fmtMinutes(needed)} דקות מהמכסה, ונותרו לך ${fmtMinutes(me.remaining)}. ` +
-        (kind === 'strong' ? 'אפשר לנסות את המודל המהיר, או ' : '') +
-        (me.packs?.allowed ? 'לקנות חבילת דקות נוספות למטה.' : 'לשדרג תוכנית למטה.'));
-    }
-
-    const total = chunks.length;
-    if (bySpeaker) {
-      setProgress(5, `מתמלל ומזהה דוברים… 0 מתוך ${total} חלקים`);
-      const r = await transcribeBySpeaker({
-        chunks, samples, concurrency: CONCURRENCY,
-        upload: (blob, refs) => uploadBySpeaker(blob, refs, lang),
-        onProgress: (n, of) => setProgress(5 + (n / of) * 95, `מתמלל ומזהה דוברים… ${n} מתוך ${of} חלקים`),
-      });
-      const name = currentFile.name.replace(/\.[^.]+$/, '');
-      if (r.text) showResult(r.text, name, totalSeconds, !!r.stopped, r.inconsistent ? 'ההקלטה ארוכה, ולכן ייתכן שדובר אחד קיבל כמה מספרים בחלקים שונים. אפשר לתת לאותם דוברים את אותו שם בשמות הדוברים למעלה.' : '');
-      if (r.stopped) throw r.stopped;
-      setProgress(100, 'הסתיים ✓');
-      return;
-    }
-
-    const texts = new Array(chunks.length).fill(null);
-    let done = 0;
-    let stopped = null;
-    setProgress(5, `מתמלל… 0 מתוך ${total} חלקים`);
-
-    let next = 0;
-    async function worker() {
-      while (next < total && !stopped) {
-        const i = next++;
-        const c = chunks[i];
-        const blob = encodeWav(samples, c.start, c.end);
-        try {
-          texts[i] = await uploadChunk(blob, { kind, lang, hint });
-        } catch (e) {
-          stopped = stopped || e;
-          return;
-        }
-        done++;
-        setProgress(5 + (done / total) * 95, `מתמלל… ${done} מתוך ${total} חלקים`);
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
-
-    const text = texts.filter(t => t !== null).join('\n').trim();
+    const r = await transcribeCore(currentFile, setProgress);
     const name = currentFile.name.replace(/\.[^.]+$/, '');
-    if (text) showResult(text, name, totalSeconds, !!stopped);
-    if (stopped) throw stopped;
+    if (r.text) showResult(r.text, name, r.seconds, !!r.stopped, r.note);
+    if (r.stopped) throw r.stopped;
     setProgress(100, 'הסתיים ✓');
   } catch (e) {
     showError(e.message || 'משהו השתבש');
@@ -547,6 +484,88 @@ async function start() {
     try { await wakeLock?.release(); } catch { /* ignore */ }
     refreshMe();
   }
+}
+
+async function keepAwake() {
+  try { return await navigator.wakeLock?.request('screen'); } catch { return null; }
+}
+
+// The settings chosen on the page (model, language, speakers, hint), as used for every file of a run.
+function currentSettings() {
+  const bySpeaker = $('diarize').checked && !$('diarize').disabled;
+  const kind = bySpeaker ? 'strong' : document.querySelector('input[name="model"]:checked').value;
+  return { bySpeaker, kind, lang: $('lang').value, hint: $('hint').value.trim() };
+}
+
+// One file, start to end: prepare it, check the quota, transcribe it in pieces.
+// Returns { text, seconds, stopped, note }; throws what the user should read when nothing could be done.
+async function transcribeCore(file, progress) {
+  const { bySpeaker, kind, lang, hint } = currentSettings();
+  const weight = kind === 'strong' ? config.strongWeight : 1;
+
+  progress(2, 'מכין את הקובץ… (בקבצים גדולים זה יכול לקחת דקה)');
+  await new Promise(r => setTimeout(r, 30));
+  let samples;
+  try {
+    samples = await decodeToMono(file, { onStatus: text => progress(3, text) });
+  } catch (e) {
+    console.error('decoding failed:', e);
+    throw new Error(e instanceof RangeError
+      ? 'הקובץ גדול מדי לעיבוד במכשיר הזה. נסו קובץ אודיו (MP3/M4A) או מחשב.'
+      : 'לא הצלחנו לקרוא את הקובץ. ודאו שזה קובץ אודיו או וידאו תקין, או המירו אותו ל-MP3.');
+  }
+
+  const chunks = planChunks(samples);
+  const totalSeconds = chunks.reduce((s, c) => s + c.seconds, 0);
+  if (!chunks.length) throw new Error('לא נמצא דיבור בקובץ.');
+  const needed = (totalSeconds / 60) * weight;
+
+  await refreshMe();
+  if (me && !me.unlimited && needed > me.remaining + 0.01) {
+    const e = new Error(`הקובץ צריך ${fmtMinutes(needed)} דקות מהמכסה, ונותרו לך ${fmtMinutes(me.remaining)}. ` +
+      (kind === 'strong' ? 'אפשר לנסות את המודל המהיר, או ' : '') +
+      (me.packs?.allowed ? 'לקנות חבילת דקות נוספות למטה.' : 'לשדרג תוכנית למטה.'));
+    e.quota = true;
+    throw e;
+  }
+
+  const total = chunks.length;
+  if (bySpeaker) {
+    progress(5, `מתמלל ומזהה דוברים… 0 מתוך ${total} חלקים`);
+    const r = await transcribeBySpeaker({
+      chunks, samples, concurrency: CONCURRENCY,
+      upload: (blob, refs) => uploadBySpeaker(blob, refs, lang),
+      onProgress: (n, of) => progress(5 + (n / of) * 95, `מתמלל ומזהה דוברים… ${n} מתוך ${of} חלקים`),
+    });
+    return {
+      text: r.text, seconds: totalSeconds, stopped: r.stopped || null,
+      note: r.inconsistent ? 'ההקלטה ארוכה, ולכן ייתכן שדובר אחד קיבל כמה מספרים בחלקים שונים. אפשר לתת לאותם דוברים את אותו שם בשמות הדוברים למעלה.' : '',
+    };
+  }
+
+  const texts = new Array(chunks.length).fill(null);
+  let done = 0;
+  let stopped = null;
+  progress(5, `מתמלל… 0 מתוך ${total} חלקים`);
+
+  let next = 0;
+  async function worker() {
+    while (next < total && !stopped) {
+      const i = next++;
+      const c = chunks[i];
+      const blob = encodeWav(samples, c.start, c.end);
+      try {
+        texts[i] = await uploadChunk(blob, { kind, lang, hint });
+      } catch (e) {
+        stopped = stopped || e;
+        return;
+      }
+      done++;
+      progress(5 + (done / total) * 95, `מתמלל… ${done} מתוך ${total} חלקים`);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+  return { text: texts.filter(t => t !== null).join('\n').trim(), seconds: totalSeconds, stopped, note: '' };
 }
 
 // One piece by speaker: a form with the audio and the clips of the speakers heard so far.
@@ -836,11 +855,41 @@ function loadHistory() {
   try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
 }
 
+// Keeps what fits: when the browser's storage is full, the oldest entries go first.
+function persistHistory(list) {
+  list = list.slice(0, 5);
+  while (list.length) {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); return; } catch { list = list.slice(0, -1); }
+  }
+}
+
 function saveHistory(name, text, seconds) {
-  const list = loadHistory().filter(h => h.text !== text);
+  const list = loadHistory().filter(h => h.folder || h.text !== text);
   list.unshift({ name, text: text.slice(0, 300000), date: Date.now(), seconds: Math.round(seconds || 0) });
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 5))); } catch { /* storage full or blocked */ }
+  persistHistory(list);
   renderHistory();
+}
+
+// A folder of transcripts (from a Google Drive folder): one history entry, updated as each file is done.
+function saveFolder({ key, name, items }) {
+  const list = loadHistory().filter(h => !(h.folder && h.key === key));
+  list.unshift({ folder: true, key, name, items: items.map(i => ({ ...i, text: i.text.slice(0, 300000) })), date: Date.now() });
+  persistHistory(list);
+  renderHistory();
+}
+
+function openTranscript(name, text, seconds) {
+  $('summaryCard').hidden = true;
+  $('translateCard').hidden = true;
+  $('trOut').hidden = true;
+  $('resultText').value = text;
+  $('resultText').dataset.name = name;
+  $('resultText').dataset.seconds = String(seconds || 0);
+  renderSpeakers();
+  $('resultMeta').textContent = name;
+  $('resultNote').hidden = true;
+  $('resultCard').hidden = false;
+  $('resultCard').scrollIntoView({ behavior: 'smooth' });
 }
 
 function renderHistory() {
@@ -851,32 +900,40 @@ function renderHistory() {
   list.forEach((h, i) => {
     const li = document.createElement('li');
     const name = el('div', 'name', '');
-    name.append(el('div', '', h.name));
-    name.append(el('div', 'muted small', fmtDate(h.date)));
+    name.append(el('div', '', (h.folder ? '📁 ' : '') + h.name));
+    name.append(el('div', 'muted small', fmtDate(h.date) + (h.folder ? ` · ${h.items.length} תמלולים` : '')));
     const btns = el('div', 'btns', '');
-    const open = el('button', 'btn btn-ghost btn-sm', 'פתיחה');
-    open.onclick = () => {
-      $('summaryCard').hidden = true;
-      $('translateCard').hidden = true;
-      $('trOut').hidden = true;
-      $('resultText').value = h.text;
-      $('resultText').dataset.name = h.name;
-      $('resultText').dataset.seconds = String(h.seconds || 0);
-      renderSpeakers();
-      $('resultMeta').textContent = h.name;
-      $('resultNote').hidden = true;
-      $('resultCard').hidden = false;
-      $('resultCard').scrollIntoView({ behavior: 'smooth' });
-    };
     const del = el('button', 'btn btn-ghost btn-sm', 'מחיקה');
     del.onclick = () => {
       const all = loadHistory();
       all.splice(i, 1);
-      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+      persistHistory(all);
       renderHistory();
     };
-    btns.append(open, del);
-    li.append(name, btns);
+    if (h.folder) {
+      const inner = el('ul', 'history-folder', '');
+      inner.hidden = true;
+      h.items.forEach(it => {
+        const row = el('li', '', '');
+        row.append(el('span', 'name', (it.path ? it.path + ' / ' : '') + it.name));
+        const o = el('button', 'btn btn-ghost btn-sm', 'פתיחה');
+        o.onclick = () => openTranscript(it.name, it.text, it.seconds);
+        row.append(o);
+        inner.append(row);
+      });
+      const toggle = el('button', 'btn btn-ghost btn-sm', 'הצגה');
+      toggle.onclick = () => { inner.hidden = !inner.hidden; toggle.textContent = inner.hidden ? 'הצגה' : 'הסתרה'; };
+      const zipBtn = el('button', 'btn btn-ghost btn-sm', 'ZIP');
+      zipBtn.title = 'כל התמלולים כקבצי Word בקובץ אחד';
+      zipBtn.onclick = () => exportFolder(h.name, h.items).catch(() => toast('לא הצלחנו ליצור את הקובץ'));
+      btns.append(toggle, zipBtn, del);
+      li.append(name, btns, inner);
+    } else {
+      const open = el('button', 'btn btn-ghost btn-sm', 'פתיחה');
+      open.onclick = () => openTranscript(h.name, h.text, h.seconds);
+      btns.append(open, del);
+      li.append(name, btns);
+    }
     ul.append(li);
   });
 }

@@ -122,6 +122,15 @@
           <p class="muted small yt-note">מביאים את הקול של הסרטון ומתמללים אותו כמו קובץ. הייבוא עצמו בחינם, והתמלול יורד מהדקות כרגיל. עד שעתיים.</p>
         </div>
 
+        <div id="driveBox" class="yt" hidden>
+          <div class="or"><span>או קישור מ-Google Drive: קובץ או תיקייה שלמה</span></div>
+          <div class="yt-row">
+            <input id="driveUrl" type="url" dir="ltr" placeholder="https://drive.google.com/drive/folders/…" aria-label="קישור לקובץ או לתיקייה ב-Google Drive" autocomplete="off">
+            <button id="driveBtn" class="btn btn-ghost" type="button">הבאה מ-Drive</button>
+          </div>
+          <p class="muted small yt-note">הקובץ או התיקייה צריכים להיות משותפים ל"כל מי שיש לו את הקישור". בתיקייה מתמללים את כל קובצי האודיו והווידאו שבה (גם בתיקיות פנימיות), ואפשר לבחור מה לתמלל.</p>
+        </div>
+
         <h2>2. הגדרות</h2>
         <div class="options">
           <fieldset class="models">
@@ -174,6 +183,21 @@
           <div class="muted small" id="progressText"></div>
         </div>
         <p id="workError" class="notice notice-error" hidden></p>
+      </div>
+
+      <div id="driveCard" class="card" hidden>
+        <div class="result-head">
+          <h2 id="driveTitle"></h2>
+          <span class="muted small" id="driveMeta"></span>
+        </div>
+        <ul id="driveList" class="drive-list"></ul>
+        <div class="actions">
+          <button id="driveStart" class="btn btn-primary" type="button"></button>
+          <button id="driveStop" class="btn btn-ghost" type="button" hidden>עצירה</button>
+          <button id="driveToggle" class="btn btn-ghost" type="button">בחירת הכול</button>
+          <button id="driveAll" class="btn btn-ghost" type="button" hidden>הורדת כל התמלולים (ZIP)</button>
+          <button id="driveClose" class="btn btn-ghost" type="button">סגירה</button>
+        </div>
       </div>
 
       <div id="resultCard" class="card" hidden>

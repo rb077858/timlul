@@ -97,6 +97,19 @@ async function mock(req) {
     if (openaiFails) return Response.json({ error: { message: 'boom' } }, { status: 500 });
     return Response.json({ text: ' שלום עולם ' });
   }
+  if (url.host === 'drive.google.com' && url.pathname === '/embeddedfolderview') {
+    const id = url.searchParams.get('id');
+    const entry = (eid, name, folder) => `<div class="flip-entry" id="entry-${eid}" tabindex="0"><a href="https://drive.google.com/${folder ? 'drive/folders/' + eid : 'file/d/' + eid + '/view'}?usp=drive_web"><div class="flip-entry-info"><div class="flip-entry-title">${name}</div></div></a></div>`;
+    if (id === 'FOLDERaaaaaaaa1') return new Response(`<html><head><title>שיעורים - Google Drive</title></head><body>${entry('FILEaaaaaaaaa1', 'שיעור 1.mp3')}${entry('FILEaaaaaaaaa2', 'שיעור &amp; 2.m4a')}${entry('FILEaaaaaaaaa3', 'סיכום.pdf')}${entry('FOLDERaaaaaaaa2', 'חלק ב', true)}</body></html>`, { headers: { 'content-type': 'text/html' } });
+    if (id === 'FOLDERaaaaaaaa2') return new Response(`<html><head><title>חלק ב - Google Drive</title></head><body>${entry('FILEaaaaaaaaa4', 'שיעור 3.wav')}</body></html>`, { headers: { 'content-type': 'text/html' } });
+    return new Response('nope', { status: 404 });
+  }
+  if (url.host === 'drive.usercontent.google.com' && url.pathname === '/download') {
+    const id = url.searchParams.get('id');
+    if (id === 'FILEprivateaaa') return new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } });
+    driveCalls.push(id);
+    return new Response(new Uint8Array([9, 8, 7]), { headers: { 'content-type': 'audio/mpeg', 'content-disposition': `attachment; filename="x.mp3"; filename*=UTF-8''${encodeURIComponent('שיעור ' + id.slice(-1) + '.mp3')}`, 'content-length': '3' } });
+  }
   if (url.host === 'login.reembir.com' && url.pathname === '/api/email/me') {
     if (!/^Bearer tok-/.test(auth)) return Response.json({ message: 'no' }, { status: 401 });
     calls.at(-1).json = await req.json();
@@ -110,6 +123,7 @@ let fileN = 0;
 const translateCalls = [];
 let translateMode = null;
 const ytCalls = [];
+const driveCalls = [];
 const diarizeCalls = [];
 let diarizeMode = null;
 const deletedFiles = [];
@@ -670,6 +684,40 @@ test('YouTube: a link is turned into audio by the download service, with the quo
   assert.equal(none.status, 402);
   assert.equal(ytCalls.length, n + 1);
   assert.equal((await mf.dispatchFetch(BASE + '/api/youtube?url=x')).status, 401);
+});
+
+test('Google Drive: a folder link lists its audio files (also in sub-folders), a file link gives its bytes, quota and links are checked', async () => {
+  dash['dr1@example.com'] = { plan: 'timlul:basic' };
+  const list = (email, link) => mf.dispatchFetch(BASE + '/api/drive/list?url=' + encodeURIComponent(link), { headers: as(email) });
+  let res = await list('dr1@example.com', 'https://drive.google.com/drive/folders/FOLDERaaaaaaaa1?usp=sharing');
+  assert.equal(res.status, 200);
+  let d = await res.json();
+  assert.equal(d.kind, 'folder');
+  assert.equal(d.title, 'שיעורים');
+  assert.deepEqual(d.files.map(f => [f.id, f.name, f.path]), [
+    ['FILEaaaaaaaaa1', 'שיעור 1.mp3', ''], ['FILEaaaaaaaaa2', 'שיעור & 2.m4a', ''], ['FILEaaaaaaaaa4', 'שיעור 3.wav', 'חלק ב']], 'the pdf is left out, sub-folders are read');
+
+  res = await list('dr1@example.com', 'https://drive.google.com/file/d/FILEaaaaaaaaa1/view?usp=sharing');
+  d = await res.json();
+  assert.deepEqual([d.kind, d.files.length, d.files[0].name], ['file', 1, 'שיעור 1.mp3']);
+  assert.equal((await list('dr1@example.com', 'https://drive.google.com/open?id=FILEprivateaaa')).status, 422, 'not shared');
+  assert.equal((await list('dr1@example.com', 'https://drive.google.com/drive/folders/NOTAFOLDER12345')).status, 422);
+  for (const bad of ['https://evil.com/drive/folders/FOLDERaaaaaaaa1', 'https://drive.google.com.evil.com/file/d/FILEaaaaaaaaa1', 'nope', 'http://drive.google.com/file/d/FILEaaaaaaaaa1']) {
+    assert.equal((await list('dr1@example.com', bad)).status, 400, bad);
+  }
+
+  const get = (email, id) => mf.dispatchFetch(BASE + '/api/drive/file?id=' + id, { headers: as(email) });
+  res = await get('dr1@example.com', 'FILEaaaaaaaaa2');
+  assert.equal(res.status, 200);
+  assert.equal(decodeURIComponent(res.headers.get('x-title')), 'שיעור 2.mp3');
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [9, 8, 7]);
+  assert.equal((await get('dr1@example.com', 'FILEprivateaaa')).status, 422);
+  assert.equal((await get('dr1@example.com', '../x')).status, 400);
+  dash['dr2@example.com'] = { plan: null };
+  const n = driveCalls.length;
+  assert.equal((await get('dr2@example.com', 'FILEaaaaaaaaa1')).status, 402);
+  assert.equal(driveCalls.length, n, 'no minutes: nothing fetched');
+  assert.equal((await mf.dispatchFetch(BASE + '/api/drive/list?url=x')).status, 401);
 });
 
 test('translation: parts come back in order, paid by what it cost, refused when there is nothing to pay with', async () => {

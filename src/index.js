@@ -1,6 +1,7 @@
 import { STRONG_WEIGHT, COST_PER_MINUTE, PLAN_DEFAULTS, modelIds } from './plans.js';
 import { transcribeWav, diarizeWav, parseWavHeader, MAX_UPLOAD_BYTES, MAX_REFS, REF_MIN_SECONDS, REF_MAX_SECONDS } from './openai.js';
 import { youtubeAudio, youtubeConfigured } from './youtube.js';
+import { driveLink, isDriveId, listFolder, driveFile, fileName, isMedia } from './drive.js';
 import { translate, TRANSLATE_LANGS } from './translate.js';
 import { sendTranscriptEmail } from './mail.js';
 import { authenticate, userPlan, clientId } from './sso.js';
@@ -58,6 +59,8 @@ async function route(request, env, url) {
   if (path === '/api/me' && method === 'GET') return json(await accountState(env, store, user));
   if (path === '/api/transcribe' && method === 'POST') return transcribe(request, env, store, user, url);
   if (path === '/api/youtube' && method === 'GET') return youtubeFetch(request, env, store, user, url);
+  if (path === '/api/drive/list' && method === 'GET') return driveList(env, store, user, url);
+  if (path === '/api/drive/file' && method === 'GET') return driveGet(env, store, user, url);
   if (path === '/api/email' && method === 'POST') return email(request, env, store, user);
   if (path === '/api/summary/file' && method === 'POST') {
     const ent = await entitlement(env, store, user);
@@ -307,6 +310,36 @@ async function youtubeFetch(request, env, store, user, url) {
   if (!(await store.allowEmail('yt:' + user.email, 30))) return json({ error: 'rate_limited', message: 'הבאת יותר מדי סרטונים היום' }, 429);
   const r = await youtubeAudio(env, url.searchParams.get('url') || '', unlimited ? 0 : Math.ceil(left * 60));
   if (r.error) return json({ error: r.code || 'youtube', message: r.error }, r.status || 502);
+  return new Response(r.body, { headers: { ...r.headers, 'Cache-Control': 'no-store' } });
+}
+
+// A Google Drive link (src/drive.js): what is in it (one file or a folder), and then each file's bytes, which the
+// browser prepares and transcribes like an uploaded file.
+async function driveList(env, store, user, url) {
+  if (!(await store.allowEmail('drivelist:' + user.email, 60))) return json({ error: 'rate_limited', message: 'יותר מדי בקשות היום' }, 429);
+  const link = driveLink(url.searchParams.get('url'));
+  if (!link) return json({ error: 'bad_url', message: 'זה לא נראה כמו קישור לקובץ או לתיקייה ב-Google Drive' }, 400);
+  if (link.kind === 'folder') {
+    const r = await listFolder(env, link.id);
+    if (r.error) return json({ error: r.code, message: r.error }, r.status);
+    return json({ kind: 'folder', title: r.title, files: r.files, truncated: !!r.truncated });
+  }
+  const info = await fileName(env, link.id);
+  if (!info) return json({ error: 'drive_private', message: 'הקובץ לא נפתח. ודאו שהוא משותף ל"כל מי שיש לו את הקישור" (צפייה)' }, 422);
+  if (info.name && !isMedia(info.name, info.mime)) return json({ error: 'not_media', message: 'זה לא קובץ אודיו או וידאו' }, 422);
+  return json({ kind: 'file', title: info.name || 'קובץ מ-Google Drive', files: [{ id: link.id, name: info.name || 'קובץ מ-Google Drive', size: info.size || 0, path: '' }] });
+}
+
+async function driveGet(env, store, user, url) {
+  const id = url.searchParams.get('id');
+  if (!isDriveId(id)) return json({ error: 'bad_url', message: 'קובץ לא תקין' }, 400);
+  const ent = await entitlement(env, store, user);
+  const used = await store.usedSince(user.email, ent.periodStart);
+  const left = ent.plan.unlimited ? Infinity : ent.plan.credits - used + (await store.packBalance(user.email, extraTotals(ent).usable));
+  if (left <= 0.01) return json({ error: 'quota', message: 'נגמרו הדקות. כדי לתמלל, בחרו תוכנית' }, 402);
+  if (!(await store.allowEmail('drive:' + user.email, 300))) return json({ error: 'rate_limited', message: 'הבאת יותר מדי קבצים היום' }, 429);
+  const r = await driveFile(env, id);
+  if (r.error) return json({ error: r.code, message: r.error }, r.status);
   return new Response(r.body, { headers: { ...r.headers, 'Cache-Control': 'no-store' } });
 }
 

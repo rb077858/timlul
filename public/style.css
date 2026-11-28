@@ -279,6 +279,18 @@ textarea {
 .history .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 600; }
 .history .name .muted { font-weight: 400; font-family: var(--mono); font-size: .76rem; }
 .history .btns { display: flex; gap: 6px; flex-shrink: 0; }
+.history li { flex-wrap: wrap; }
+.history-folder { list-style: none; margin: 0; padding: 4px 0 0; padding-inline-start: 18px; flex: 1 1 100%; border-inline-start: 3px solid var(--mark); }
+.history-folder[hidden] { display: none; }
+.history .history-folder li { padding: 8px 0 8px 8px; border-top: 1px solid var(--rule); }
+.drive-list { list-style: none; margin: 14px 0 0; padding: 0; }
+.drive-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.drive-list li:first-child { border-top: 0; }
+.drive-name { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.drive-name input { flex: none; width: 18px; height: 18px; }
+.drive-list li.done .drive-name { color: var(--ink-2); }
+.drive-status { flex: none; max-width: 40%; text-align: end; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .drive-list li { flex-wrap: wrap; } .drive-status { max-width: none; } }
 
 /* ---------- pricing: a ledger ---------- */
 .plans-section { padding: 70px 0 20px; }

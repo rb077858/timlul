@@ -287,6 +287,17 @@ function save(blob, filename) {
 
 const safeName = s => String(s || 'תמלול').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 100) || 'תמלול';
 
+/** A folder's transcripts, each as its own Word file, in one ZIP. items: [{ name, text, seconds }]. */
+export async function exportFolder(folderName, items) {
+  const files = {};
+  for (const it of items) {
+    let base = safeName(it.name);
+    for (let n = 2; files[base + '.docx']; n++) base = safeName(it.name) + ' ' + n;
+    files[base + '.docx'] = await buildDocx(buildDoc('transcript', it.text, { title: it.name, seconds: it.seconds || 0 }));
+  }
+  save(new Blob([await zip(files)], { type: 'application/zip' }), safeName(folderName) + '.zip');
+}
+
 /** format: 'docx' | 'pdf' | 'txt'. PDF opens the browser's print dialog on the styled page: "Save as PDF". */
 export async function exportDoc(doc, format) {
   const name = safeName(doc.title) + (doc.kind === 'summary' ? '' : '');
