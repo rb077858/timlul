@@ -288,6 +288,9 @@ textarea {
 .drive-list li:first-child { border-top: 0; }
 .drive-name { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .drive-name input { flex: none; width: 18px; height: 18px; }
+.drive-list li.drive-group { background: var(--paper-2); border-top: 1px solid var(--rule); padding-inline-end: 8px; }
+.drive-list li.drive-group .drive-name { font-weight: 700; }
+.drive-list li.drive-group .btn { min-height: 30px; padding: 2px 10px; }
 .drive-list li.done .drive-name { color: var(--ink-2); }
 .drive-status { flex: none; max-width: 40%; text-align: end; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .drive-list li { flex-wrap: wrap; } .drive-status { max-width: none; } }

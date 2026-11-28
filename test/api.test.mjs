@@ -97,6 +97,11 @@ async function mock(req) {
     if (openaiFails) return Response.json({ error: { message: 'boom' } }, { status: 500 });
     return Response.json({ text: ' שלום עולם ' });
   }
+  if (url.host === 'drive.google.com' && url.pathname === '/drive/folders/FOLDERaaaaaaaa1') {
+    const rows = [['FILEaaaaaaaaa1', ['P'], 'שיעור 1.mp3', 'audio/mpeg'], ['FILEaaaaaaaaa2', ['P'], 'שיעור & 2.m4a', 'audio/x-m4a'], ['PDFaaaaaaaaaaa', ['P'], 'סיכום.pdf', 'application/pdf'], ['FOLDERaaaaaaaa2', ['P'], 'חלק ב', 'application/vnd.google-apps.folder']];
+    const enc = JSON.stringify([rows, null]).replace(/[\\'\u0080-￿]/g, c => (c === '\\' ? '\\\\' : c === "'" ? '\\x27' : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')));
+    return new Response(`<html><head><title>שיעורים - Google Drive</title></head><body><script>window['_DRIVE_ivd'] = '${enc}';</script></body></html>`, { headers: { 'content-type': 'text/html' } });
+  }
   if (url.host === 'drive.google.com' && url.pathname === '/embeddedfolderview') {
     const id = url.searchParams.get('id');
     const entry = (eid, name, folder) => `<div class="flip-entry" id="entry-${eid}" tabindex="0"><a href="https://drive.google.com/${folder ? 'drive/folders/' + eid : 'file/d/' + eid + '/view'}?usp=drive_web"><div class="flip-entry-info"><div class="flip-entry-title">${name}</div></div></a></div>`;

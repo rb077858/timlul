@@ -9,10 +9,20 @@ export function initDrive(ctx) {
   let folder = null; // { key, name, items: [{ file, on, status, text, seconds }] }
   let running = false;
   let stopRequested = false;
+  const collapsed = new Set(); // folders closed in the list
 
   $('driveBtn').onclick = fetchLink;
   $('driveUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fetchLink(); } });
   $('driveBox').hidden = false;
+
+  // An error where the user is looking: in the folder card when it is open, otherwise next to the button; plus a message on screen.
+  function fail(text) {
+    if ($('driveCard').hidden) return ctx.showError(text);
+    $('driveError').textContent = text;
+    $('driveError').hidden = false;
+    ctx.toast(text);
+    $('driveError').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
 
   const headers = async () => ({ Authorization: 'Bearer ' + (await ctx.getToken()) });
   const mb = n => (n / 1048576).toFixed(1);
@@ -55,6 +65,7 @@ export function initDrive(ctx) {
     if (!link || ctx.isBusy() || running) return;
     $('driveBtn').disabled = true;
     $('workError').hidden = true;
+    $('driveError').hidden = true;
     ctx.setProgress(5, 'בודק את הקישור…');
     try {
       const data = await getJson('/api/drive/list?url=' + encodeURIComponent(link));
@@ -69,12 +80,13 @@ export function initDrive(ctx) {
       }
       $('progress').hidden = true;
       $('driveUrl').value = '';
+      collapsed.clear();
       folder = { key: link.match(/folders\/([\w-]+)/)?.[1] || link, name: data.title, truncated: data.truncated, items: data.files.map(file => ({ file, on: true, status: '' })) };
       render();
       $('driveCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
       $('progress').hidden = true;
-      ctx.showError(e.message || 'לא הצלחנו לקרוא את הקישור');
+      fail(e.message || 'לא הצלחנו לקרוא את הקישור');
     } finally {
       $('driveBtn').disabled = false;
     }
@@ -89,16 +101,13 @@ export function initDrive(ctx) {
     $('driveMeta').textContent = `${folder.items.length} קבצי שמע` + (folder.truncated ? ' (הוצגו הראשונים)' : '') + (done ? ` · ${done} תומללו` : '');
     const ul = $('driveList');
     ul.textContent = '';
-    folder.items.forEach(item => {
+    const row = item => {
       const li = el('li', item.text ? 'done' : '', '');
       const label = el('label', 'drive-name', '');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.checked = item.on; cb.disabled = running || !!item.text;
       cb.onchange = () => { item.on = cb.checked; render(); };
-      const nm = el('span', '', '');
-      if (item.file.path) nm.append(el('span', 'muted small', item.file.path + ' / '));
-      nm.append(el('bdi', '', item.file.name.replace(/\.[^.]+$/, '')));
-      label.append(cb, nm);
+      label.append(cb, el('bdi', '', item.file.name.replace(/\.[^.]+$/, '')));
       const st = el('span', 'drive-status muted small', item.status || (item.file.size ? mb(item.file.size) + ' MB' : ''));
       li.append(label, st);
       if (item.text) {
@@ -106,7 +115,37 @@ export function initDrive(ctx) {
         open.onclick = () => ctx.openTranscript(item.file.name.replace(/\.[^.]+$/, ''), item.text, item.seconds);
         li.append(open);
       }
-      ul.append(li);
+      return li;
+    };
+    // Sub-folders: a line per folder (every level) with a box that picks or clears everything inside it.
+    const paths = new Set();
+    for (const it of folder.items) {
+      const parts = (it.file.path || '').split('/').filter(Boolean);
+      parts.forEach((_, k) => paths.add(parts.slice(0, k + 1).join('/')));
+    }
+    const inside = p => folder.items.filter(i => (i.file.path || '') === p || (i.file.path || '').startsWith(p + '/'));
+    const direct = p => folder.items.filter(i => (i.file.path || '') === p);
+    direct('').forEach(it => ul.append(row(it)));
+    [...paths].sort((a, b) => a.localeCompare(b, 'he')).forEach(p => {
+      const all = inside(p);
+      const open = all.filter(i => !i.text);
+      const depth = p.split('/').length - 1;
+      const head = el('li', 'drive-group', '');
+      head.style.paddingInlineStart = depth * 18 + 'px';
+      const label = el('label', 'drive-name', '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = open.length > 0 && open.every(i => i.on);
+      cb.indeterminate = !cb.checked && open.some(i => i.on);
+      cb.disabled = running || !open.length;
+      cb.onchange = () => { open.forEach(i => { i.on = cb.checked; }); render(); };
+      label.append(cb, el('span', '', '📂 ' + p.split('/').pop()));
+      const fold = el('button', 'btn btn-ghost btn-sm', collapsed.has(p) ? '▸' : '▾');
+      fold.setAttribute('aria-label', collapsed.has(p) ? 'הצגה' : 'הסתרה');
+      fold.onclick = () => { collapsed.has(p) ? collapsed.delete(p) : collapsed.add(p); render(); };
+      head.append(label, el('span', 'drive-status muted small', `${all.length} קבצים`), fold);
+      ul.append(head);
+      if (!collapsed.has(p)) direct(p).forEach(it => { const r = row(it); r.style.paddingInlineStart = (depth + 1) * 18 + 'px'; ul.append(r); });
     });
     const start = $('driveStart');
     start.disabled = running || !chosen.some(i => !i.text);
@@ -134,6 +173,7 @@ export function initDrive(ctx) {
     stopRequested = false;
     ctx.setBusy(true);
     $('workError').hidden = true;
+    $('driveError').hidden = true;
     $('resultCard').hidden = true;
     render();
     const wake = await ctx.keepAwake();
@@ -155,7 +195,7 @@ export function initDrive(ctx) {
         } catch (e) {
           if (!item.text) item.status = '⚠️ ' + (e.message || 'נכשל');
           failed++;
-          if (e.quota) { todo.slice(n + 1).forEach(i => { i.status = 'לא תומלל (נגמרו הדקות)'; }); ctx.showError(e.message); break; }
+          if (e.quota) { todo.slice(n + 1).forEach(i => { i.status = 'לא תומלל (נגמרו הדקות)'; }); fail(e.message); break; }
         }
         render();
       }

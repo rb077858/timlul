@@ -79,10 +79,38 @@ export function parseFolderPage(html) {
   return out;
 }
 
+/** The folder's own page carries its contents as data: window['_DRIVE_ivd'] = '[[["id",["parent"],"name","mime",…],…]]'
+ *  (a JavaScript string with \x and \u escapes). It lists the first ~50 items. */
+export function parseIvd(html) {
+  const m = html.match(/_DRIVE_ivd['"]?\]?\s*=\s*'((?:[^'\\]|\\.)*)'/);
+  if (!m) return null;
+  // Undo the JavaScript string escapes in one pass (\xNN, \uNNNN, \n, \\, \', \/ ...); what is left is plain JSON.
+  const ESC = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' };
+  const text = m[1].replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[\s\S])/g, (_, e) => (e.length > 1 ? String.fromCharCode(parseInt(e.slice(1), 16)) : ESC[e] ?? e));
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  const out = { title: '', files: [], folders: [], other: 0 };
+  const t = html.match(/<title>([\s\S]*?)<\/title>/i);
+  if (t) out.title = decode(t[1]);
+  for (const row of Array.isArray(data?.[0]) ? data[0] : []) {
+    const [id, , name, mime, , , , , size] = row;
+    if (typeof id !== 'string' || typeof name !== 'string') continue;
+    if (mime === FOLDER_MIME) out.folders.push({ id, name });
+    else if (isMedia(name, mime)) out.files.push({ id, name, size: Number(size) || 0 });
+    else out.other++;
+  }
+  return out;
+}
+
 async function listViaPage(id) {
-  const res = await fetch(`https://drive.google.com/embeddedfolderview?id=${id}`, { headers: { 'Accept-Language': 'en', 'User-Agent': 'Mozilla/5.0' } });
-  if (!res.ok) throw new Error('page_' + res.status);
-  return parseFolderPage(await res.text());
+  const head = { headers: { 'Accept-Language': 'en', 'User-Agent': 'Mozilla/5.0' } };
+  let got = null;
+  const res = await fetch(`https://drive.google.com/drive/folders/${id}?hl=en`, head).catch(() => null);
+  if (res?.ok) got = parseIvd(await res.text());
+  if (got && (got.files.length || got.folders.length)) return got;
+  const embedded = await fetch(`https://drive.google.com/embeddedfolderview?id=${id}`, head);
+  if (!embedded.ok) throw new Error('page_' + embedded.status);
+  return parseFolderPage(await embedded.text());
 }
 
 /** { title, files: [{ id, name, size, path }] } for a folder and the folders inside it, or { error, code, status }. */
@@ -90,6 +118,7 @@ export async function listFolder(env, id) {
   const files = [];
   let title = '';
   let truncated = false;
+  let others = 0;
   const seen = new Set();
   const walk = async (folder, depth, path) => {
     if (seen.has(folder)) return;
@@ -107,6 +136,7 @@ export async function listFolder(env, id) {
       if (depth === 0) throw e;
       return;
     }
+    others += got.other || 0;
     for (const f of got.files) {
       if (files.length >= MAX_FILES) { truncated = true; return; }
       files.push({ ...f, path });
@@ -118,7 +148,9 @@ export async function listFolder(env, id) {
   } catch {
     return { error: 'התיקייה לא נפתחה. ודאו שהיא משותפת ל"כל מי שיש לו את הקישור" (צפייה)', code: 'folder_private', status: 422 };
   }
-  if (!files.length) return { error: 'לא נמצאו בתיקייה קובצי אודיו או וידאו (או שהיא לא משותפת ל"כל מי שיש לו את הקישור")', code: 'empty', status: 422 };
+  if (!files.length) {
+    return { error: others ? `בתיקייה יש ${others} קבצים, אבל אף אחד מהם לא אודיו או וידאו` : 'לא הצלחנו לקרוא קבצים מהתיקייה. ודאו שהיא משותפת ל"כל מי שיש לו את הקישור" (צפייה)', code: 'empty', status: 422 };
+  }
   return { title: title || 'תיקייה מ-Google Drive', files, truncated };
 }
 

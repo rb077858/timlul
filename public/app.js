@@ -458,9 +458,12 @@ function setProgress(pct, text) {
   $('progressText').textContent = text;
 }
 
+// Shown next to the button and also as a message on screen: on a phone the notice may be far from where the user is looking.
 function showError(text) {
   $('workError').textContent = text;
   $('workError').hidden = false;
+  toast(text);
+  $('workError').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 async function start() {
@@ -944,5 +947,5 @@ function toast(text) {
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, Math.min(9000, 3500 + text.length * 40));
 }
