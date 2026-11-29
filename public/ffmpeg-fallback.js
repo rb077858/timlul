@@ -32,23 +32,39 @@ async function load(onStatus) {
   return loading;
 }
 
+const MOUNT = '/big';
+const MOUNT_FROM = 100 * 1024 * 1024;
+
 export async function decodeWithFfmpeg(file, onStatus) {
   const ffmpeg = await load(onStatus);
+  let mounted = false;
   const onProgress = ({ progress }) => { if (progress > 0 && progress <= 1) onStatus?.(`ממיר את הקובץ… ${Math.round(progress * 100)}%`); };
   ffmpeg.on('progress', onProgress);
   try {
     onStatus?.('ממיר את הקובץ…');
-    await ffmpeg.writeFile('input', new Uint8Array(await file.arrayBuffer()));
-    const code = await ffmpeg.exec(['-i', 'input', '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'out.pcm']);
+    // A big file is mounted, not copied: ffmpeg reads the slices it needs from the disk, so a file of several gigabytes
+    // (more than a page can hold in memory) works. Only the audio (about 30 KB per second) is kept.
+    let input = 'input';
+    if (file.size > MOUNT_FROM) {
+      await ffmpeg.createDir(MOUNT);
+      await ffmpeg.mount('WORKERFS', { files: [new File([file], 'input')] }, MOUNT);
+      mounted = true;
+      input = MOUNT + '/input';
+    } else {
+      await ffmpeg.writeFile('input', new Uint8Array(await file.arrayBuffer()));
+    }
+    const code = await ffmpeg.exec(['-i', input, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'out.pcm']);
     if (code !== 0) throw new Error('ffmpeg exit ' + code);
     const raw = await ffmpeg.readFile('out.pcm');
-    const pcm = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + (raw.byteLength & ~1)));
+    try { await ffmpeg.deleteFile('out.pcm'); } catch { /* not there */ }
+    const pcm = new Int16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
     if (!pcm.length) throw new Error('no audio in the file');
     const out = new Float32Array(pcm.length);
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
     return out;
   } finally {
     ffmpeg.off('progress', onProgress);
+    if (mounted) { try { await ffmpeg.unmount(MOUNT); await ffmpeg.deleteDir(MOUNT); } catch { /* ignore */ } }
     for (const f of ['input', 'out.pcm']) { try { await ffmpeg.deleteFile(f); } catch { /* not there */ } }
   }
 }

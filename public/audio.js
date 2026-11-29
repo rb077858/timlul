@@ -7,10 +7,18 @@ const SEARCH_SECONDS = 15; // look this far back for a quiet spot to cut at
 
 // First the browser's own decoder (fast). What it can't read goes to ffmpeg in WebAssembly (ffmpeg-fallback.js), which
 // reads practically every audio and video format. Running out of memory is not a format problem: that error goes on.
+// A big file (a long video, gigabytes) is never read into memory whole: ffmpeg reads it in slices straight from the disk.
+export const BIG_FILE = 250 * 1024 * 1024;
+
 export async function decodeToMono(file, { onStatus } = {}) {
   try {
+    if (file.size > BIG_FILE) {
+      const { decodeWithFfmpeg } = await import('./ffmpeg-fallback.js');
+      return await decodeWithFfmpeg(file, onStatus);
+    }
     return await decodeNative(file);
   } catch (e) {
+    if (file.size > BIG_FILE) throw e;
     if (e instanceof RangeError) throw e;
     console.warn('the browser could not decode the file, trying ffmpeg:', e);
     const { decodeWithFfmpeg } = await import('./ffmpeg-fallback.js');
