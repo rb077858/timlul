@@ -394,3 +394,18 @@ th, td { text-align: start; padding: 8px; border-bottom: 1px solid var(--rule); 
   .price { font-size: 3rem; }
   .hero-cta .btn { width: 100%; }
 }
+
+/* ---------- the library ---------- */
+.lib-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 6px; }
+.lib-crumbs { font-weight: 600; overflow-wrap: anywhere; }
+.lib-crumbs .link-btn { font-weight: 700; }
+.history .lib-open { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history .lib-open:hover span:first-child { text-decoration: underline; }
+.history .btns { flex-wrap: wrap; justify-content: flex-end; }
+.save-to { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 12px; font-weight: 600; }
+.save-to select, .lib-dialog select { flex: 1; min-width: 160px; padding: 9px 10px; border: 1.5px solid var(--ink); background: var(--card); color: var(--ink); font: inherit; }
+.lib-dialog { border: 1.5px solid var(--ink); background: var(--card); color: var(--ink); padding: 22px; width: min(420px, calc(100% - 32px)); }
+.lib-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.lib-dialog select { width: 100%; margin-top: 4px; }
+.lib-dialog-title { margin: 0 0 10px; font-weight: 700; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .history li { align-items: flex-start; } .history .name { white-space: normal; } }

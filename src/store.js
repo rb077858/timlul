@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { libraryTables, libraryMethods } from './library.js';
 
 // One SQLite-backed Durable Object instance ("main") holds the site's own data: who used how
 // many minutes (and how much of it came from packs bought in reem.bi), and email limits. Plans, payments and coupons live in reem.bi (login.reembir.com).
@@ -24,6 +25,7 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS addon_use (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, key TEXT, n INTEGER, credits REAL, ts INTEGER);
       CREATE INDEX IF NOT EXISTS addon_use_email ON addon_use(email, key);
     `);
+    libraryTables(this.sql);
     // usage.pack_credits: the part of a row paid from packs instead of the monthly quota.
     const cols = this.sql.exec('PRAGMA table_info(usage)').toArray().map(c => c.name);
     if (!cols.includes('pack_credits')) this.sql.exec('ALTER TABLE usage ADD COLUMN pack_credits REAL NOT NULL DEFAULT 0');
@@ -188,3 +190,4 @@ export class Store extends DurableObject {
     };
   }
 }
+Object.assign(Store.prototype, libraryMethods);

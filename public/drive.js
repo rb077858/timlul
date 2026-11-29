@@ -397,7 +397,10 @@ export function initDrive(ctx) {
         try {
           const file = await download(item.file, got => overall(1, `מוריד… ${mb(got)} MB`));
           const r = await ctx.transcribeCore(file, overall);
-          if (r.text) { item.text = r.text; item.seconds = r.seconds; item.status = r.stopped ? 'תומלל חלקית' : 'הושלם ✓'; ctx.saveFolder(snapshot()); }
+          if (r.text) {
+            item.text = r.text; item.seconds = r.seconds; item.status = r.stopped ? 'תומלל חלקית' : 'הושלם ✓';
+            await saveToLibrary(item).catch(e => ctx.toast('לא נשמר בספרייה: ' + e.message));
+          }
           if (r.stopped) throw r.stopped;
           if (!r.text) throw new Error('לא נמצא דיבור בקובץ');
         } catch (e) {
@@ -426,8 +429,16 @@ export function initDrive(ctx) {
     if (span) span.textContent = item.status;
   }
 
-  const snapshot = () => ({
-    key: folder.key, name: folder.name,
-    items: folder.items.filter(i => i.text).map(i => ({ name: i.file.name.replace(/\.[^.]+$/, ''), path: i.file.path || '', text: i.text, seconds: i.seconds })),
-  });
+  // The Drive folder (and its sub-folders) becomes a folder in the library; each transcript is saved there as it is done.
+  async function saveToLibrary(item) {
+    if (!folder.libId) { folder.libId = await ctx.ensureFolder(folder.name); folder.libPaths = new Map(); }
+    let parent = folder.libId;
+    const parts = (item.file.path || '').split('/').filter(Boolean);
+    for (let k = 0; k < parts.length; k++) {
+      const key = parts.slice(0, k + 1).join('/');
+      if (!folder.libPaths.has(key)) folder.libPaths.set(key, await ctx.ensureFolder(parts[k], parent));
+      parent = folder.libPaths.get(key);
+    }
+    await ctx.saveItem(item.file.name.replace(/\.[^.]+$/, ''), item.text, item.seconds, parent);
+  }
 }

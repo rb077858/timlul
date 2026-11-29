@@ -121,7 +121,7 @@ function renderMulti() {
   const s = level();
   const box = $('sumMulti');
   box.textContent = '';
-  const others = d.history().filter(h => h.text !== d.$('resultText').value);
+  const others = d.history();
   $('sumMultiBox').hidden = s.texts < 2 || !others.length;
   others.forEach((h, i) => {
     const lab = d.el('label', 'check-row', '');
@@ -131,10 +131,10 @@ function renderMulti() {
       if (box.querySelectorAll('input:checked').length > s.texts - 1) { input.checked = false; d.toast(`אפשר לסכם עד ${s.texts} תמלולים יחד`); }
       updateCost();
     };
-    lab.append(input, d.el('span', '', h.name), d.el('span', 'muted small', d.fmtDate(h.date)));
+    lab.append(input, d.el('span', '', h.name), d.el('span', 'muted small', d.fmtDate(h.created)));
     box.append(lab);
   });
-  box.dataset.others = JSON.stringify(others.map(h => ({ title: h.name, text: h.text })));
+  box.dataset.others = JSON.stringify(others.map(h => ({ id: h.id, title: h.name, chars: h.chars })));
 }
 
 function chosenTexts() {
@@ -146,10 +146,16 @@ function chosenTexts() {
   ];
 }
 
+// The transcripts picked from the library, with their text (fetched now: the list only has names and sizes).
+async function chosenTextsFull() {
+  const texts = chosenTexts();
+  return Promise.all(texts.map(async t => (t.text !== undefined ? t : { title: t.title, text: (await d.fetchText(t.id)).text })));
+}
+
 // The most it can cost, in minutes from the quota (the same sum the server reserves).
 function worstCredits() {
   const texts = chosenTexts();
-  const chars = [...texts, ...files.filter(f => f.kind === 'text')].reduce((a, t) => a + (t.text || '').length, 0);
+  const chars = [...texts, ...files.filter(f => f.kind === 'text')].reduce((a, t) => a + (t.chars ?? (t.text || '').length), 0);
   const pages = files.filter(f => f.kind === 'pdf').reduce((a, f) => a + f.pages, 0);
   const images = files.filter(f => f.kind === 'image').length;
   const maxOut = level().trialLeft ? 3000 : 9000;
@@ -277,7 +283,7 @@ async function generate() {
     const r = await d.api('/api/summarize', {
       method: 'POST',
       json: {
-        style, texts: chosenTexts(), files: ids,
+        style, texts: await chosenTextsFull(), files: ids,
         extra: files.filter(f => f.kind === 'text').map(f => ({ name: f.name, text: f.text })),
         pages: files.filter(f => f.kind === 'pdf').reduce((a, f) => a + f.pages, 0),
       },

@@ -38,7 +38,7 @@ function adminCors(request, env, url) {
   if (origin !== new URL(env.SSO_URL || 'https://login.reembir.com').origin) return null;
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
@@ -61,6 +61,7 @@ async function route(request, env, url) {
   if (path === '/api/youtube' && method === 'GET') return youtubeFetch(request, env, store, user, url);
   if (path === '/api/drive/list' && method === 'GET') return driveList(env, store, user, url);
   if (path === '/api/drive/file' && method === 'GET') return driveGet(env, store, user, url);
+  if (path.startsWith('/api/library')) return library(request, store, user, path, method);
   if (path === '/api/email' && method === 'POST') return email(request, env, store, user);
   if (path === '/api/summary/file' && method === 'POST') {
     const ent = await entitlement(env, store, user);
@@ -345,6 +346,38 @@ async function driveGet(env, store, user, url) {
   const r = await driveFile(env, id);
   if (r.error) return json({ error: r.code, message: r.error }, r.status);
   return new Response(r.body, { headers: { ...r.headers, 'Cache-Control': 'no-store' } });
+}
+
+// The library (src/library.js): GET /api/library, and items / folders to create, change and delete.
+async function library(request, store, user, path, method) {
+  const email = user.email;
+  const reply = r => (r.error ? json(r, r.error === 'not_found' ? 404 : r.error === 'limit' || r.error === 'too_large' ? 413 : 400) : json(r));
+  if (path === '/api/library' && method === 'GET') return json(await store.libList(email));
+  const body = method === 'POST' || method === 'PUT' ? await readJson(request) : {};
+  if (path === '/api/library/items' && method === 'POST') {
+    // one, or several at once (the first time, what was kept in the browser comes over)
+    const list = Array.isArray(body.items) ? body.items.slice(0, 50) : [body];
+    const made = [];
+    for (const it of list) {
+      const r = await store.libAddItem(email, it);
+      if (r.error) return made.length ? json({ items: made, stopped: r }, 207) : reply(r);
+      made.push(r.item);
+    }
+    return json(Array.isArray(body.items) ? { items: made } : { item: made[0] });
+  }
+  if (path === '/api/library/folders' && method === 'POST') return reply(await store.libAddFolder(email, body.name, body.parent));
+  let m = path.match(/^\/api\/library\/items\/([\w-]{10,60})$/);
+  if (m) {
+    if (method === 'GET') { const it = await store.libItem(email, m[1]); return it ? json({ item: it }) : json({ error: 'not_found', message: 'התמלול לא נמצא' }, 404); }
+    if (method === 'PUT') return reply(await store.libEditItem(email, m[1], body));
+    if (method === 'DELETE') return json(await store.libDeleteItem(email, m[1]));
+  }
+  m = path.match(/^\/api\/library\/folders\/([\w-]{10,60})$/);
+  if (m) {
+    if (method === 'PUT') return reply(await store.libEditFolder(email, m[1], body));
+    if (method === 'DELETE') return reply(await store.libDeleteFolder(email, m[1]));
+  }
+  return json({ error: 'not_found' }, 404);
 }
 
 async function readAtLeast(reader, n) {

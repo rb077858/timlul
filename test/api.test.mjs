@@ -765,3 +765,61 @@ test('translation: parts come back in order, paid by what it cost, refused when 
   const cfg = await (await mf.dispatchFetch(BASE + '/api/config')).json();
   assert.equal(cfg.translateLanguages.en, 'אנגלית');
 });
+
+test('library: transcripts and folders are kept in the account, private, and can be moved, renamed and deleted', async () => {
+  const L = (email, path, method = 'GET', body) => mf.dispatchFetch(BASE + '/api/library' + path, {
+    method, headers: { ...as(email), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = async r => ({ status: r.status, ...(await r.json()) });
+  const a = 'lib1@example.com', b = 'lib2@example.com';
+  assert.equal((await mf.dispatchFetch(BASE + '/api/library')).status, 401);
+  assert.deepEqual((await j(await L(a, ''))).items, []);
+
+  const f1 = (await j(await L(a, '/folders', 'POST', { name: '  שיעורים  ' }))).folder;
+  assert.equal(f1.name, 'שיעורים');
+  const f2 = (await j(await L(a, '/folders', 'POST', { name: 'חורף', parent: f1.id }))).folder;
+  assert.equal(f2.parent, f1.id);
+  assert.equal((await L(a, '/folders', 'POST', { name: '   ' })).status, 400);
+
+  const it = (await j(await L(a, '/items', 'POST', { name: 'שיעור 1', text: 'שלום עולם', seconds: 61, folder: f2.id }))).item;
+  assert.equal(it.folder, f2.id);
+  assert.equal(it.chars, 9);
+  assert.equal((await L(a, '/items', 'POST', { name: 'x', text: '   ' })).status, 400);
+  assert.equal((await L(a, '/items', 'POST', { name: 'x', text: 'y', folder: 'nope-nope-nope' })).status, 404);
+
+  let lib = await j(await L(a, ''));
+  assert.deepEqual([lib.folders.length, lib.items.length], [2, 1]);
+  assert.equal(lib.items[0].text, undefined, 'the list has no text');
+  assert.equal((await j(await L(a, '/items/' + it.id))).item.text, 'שלום עולם');
+
+  // private to the account
+  assert.equal((await L(b, '/items/' + it.id)).status, 404);
+  assert.equal((await L(b, '/items/' + it.id, 'PUT', { name: 'hack' })).status, 404);
+  assert.equal((await L(b, '/folders/' + f1.id, 'DELETE')).status, 404);
+  assert.deepEqual((await j(await L(b, ''))).folders, []);
+  assert.equal((await L(b, '/items', 'POST', { name: 'x', text: 'y', folder: f1.id })).status, 404, 'not into someone else’s folder');
+
+  // edit the text, rename, move
+  const edited = (await j(await L(a, '/items/' + it.id, 'PUT', { text: 'שלום עולם מתוקן', name: 'שם חדש', folder: null }))).item;
+  assert.deepEqual([edited.name, edited.folder, edited.chars], ['שם חדש', null, 15]);
+  assert.equal((await j(await L(a, '/items/' + it.id))).item.text, 'שלום עולם מתוקן');
+  await L(a, '/items/' + it.id, 'PUT', { folder: f2.id });
+
+  // folders: rename, move, never into themselves
+  assert.equal((await j(await L(a, '/folders/' + f1.id, 'PUT', { name: 'קורסים' }))).folder.name, 'קורסים');
+  assert.equal((await L(a, '/folders/' + f1.id, 'PUT', { parent: f2.id })).status, 400, 'into its own child');
+  assert.equal((await L(a, '/folders/' + f1.id, 'PUT', { parent: f1.id })).status, 400);
+  assert.equal((await j(await L(a, '/folders/' + f2.id, 'PUT', { parent: null }))).folder.parent, null);
+
+  // several at once (what was kept in the browser comes over)
+  const many = await j(await L(a, '/items', 'POST', { items: [{ name: 'א', text: 'אאא' }, { name: 'ב', text: 'בבב', folder: f1.id }] }));
+  assert.equal(many.items.length, 2);
+
+  // deleting a folder takes what is in it
+  const del = await j(await L(a, '/folders/' + f2.id, 'DELETE'));
+  assert.deepEqual([del.folders, del.items], [1, 1]);
+  assert.equal((await L(a, '/items/' + it.id)).status, 404);
+  lib = await j(await L(a, ''));
+  assert.deepEqual([lib.folders.length, lib.items.length], [1, 2]);
+  assert.equal((await j(await L(a, '/items/' + many.items[0].id, 'DELETE'))).ok, true);
+  assert.equal((await j(await L(a, '/items/' + many.items[0].id, 'DELETE'))).ok, false);
+});

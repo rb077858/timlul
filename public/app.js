@@ -2,12 +2,13 @@ import { decodeToMono, planChunks, encodeWav } from './audio.js';
 import { initSummary } from './summary.js';
 import { buildDoc, exportDoc, exportFolder, speakersOf, SPEAKER_COLORS } from './export.js';
 import { initDrive } from './drive.js';
+import { initLibrary } from './library.js';
 import { transcribeBySpeaker } from './speakers.js';
 import { initTranslate } from './translate.js';
 
 const $ = id => document.getElementById(id);
 const CONCURRENCY = 3;
-const HISTORY_KEY = 'timlul:history';
+let library = null; // the saved transcripts and folders (library.js)
 
 let config = null;
 let auth = null;
@@ -73,6 +74,7 @@ async function onUser(user) {
 
   if (!user) {
     me = null;
+    library?.reset();
     renderPlans();
     return;
   }
@@ -80,7 +82,7 @@ async function onUser(user) {
   $('accountLink').href = auth.accountUrl();
   chatIdentify(user);
   await refreshMe();
-  renderHistory();
+  library.load();
   applyPendingCoupon();
 }
 
@@ -410,15 +412,28 @@ function bindWorkspace() {
   });
 
   $('startBtn').onclick = start;
-  initSummary({ $, me: () => me, config: () => config, api, toast, bindExport, el, fmtDate, history: loadHistory, refreshMe, renderQuota });
+  library = initLibrary({
+    $, el, api, toast, fmtDate, openTranscript,
+    exportFolder: (name, items) => exportFolder(name, items).catch(e => { toast('לא הצלחנו ליצור את הקובץ'); console.error(e); }),
+  });
+  initSummary({ $, me: () => me, config: () => config, api, toast, bindExport, el, fmtDate, history: () => library.recent($('resultText').dataset.itemId), fetchText: id => library.getText(id), refreshMe, renderQuota });
   const bound = new WeakSet();
   const bindExportOnce = (menu, get) => { menu.__get = get; if (!bound.has(menu)) { bound.add(menu); bindExport(menu, () => menu.__get()); } };
   initTranslate({ $, me: () => me, config: () => config, api, toast, refreshMe, renderQuota, bindExportOnce });
   bindExport($('exportMenu'), () => buildDoc('transcript', $('resultText').value, { title: $('resultText').dataset.name || 'תמלול', seconds: Number($('resultText').dataset.seconds) || 0 }));
   $('resultText').addEventListener('change', renderSpeakers);
+  // A transcript from the library: edits can be saved back to it.
+  $('resultText').addEventListener('input', () => { $('saveEditBtn').hidden = !$('resultText').dataset.itemId; });
+  $('saveEditBtn').onclick = async () => {
+    const btn = $('saveEditBtn');
+    btn.disabled = true;
+    try { await library.updateText($('resultText').dataset.itemId, $('resultText').value); btn.hidden = true; toast('השינויים נשמרו בספרייה'); }
+    catch (e) { toast(e.message); } finally { btn.disabled = false; }
+  };
   $('diarize').onchange = syncModelChoice;
   initDrive({
-    $, el, toast, showError, setProgress, pickFile, transcribeCore, keepAwake, refreshMe, openTranscript, saveFolder,
+    $, el, toast, showError, setProgress, pickFile, transcribeCore, keepAwake, refreshMe, openTranscript,
+    ensureFolder: (name, parent) => library.ensureFolder(name, parent), saveItem: (name, text, seconds, folder) => library.saveItem(name, text, seconds, folder),
     exportFolder: (name, items) => exportFolder(name, items).catch(e => { toast('לא הצלחנו ליצור את הקובץ'); console.error(e); }),
     getToken: () => auth.getToken(), login: () => auth.login(), clientId: () => config?.driveClientId || '', picker: () => config?.drivePicker || null,
     isBusy: () => busy, setBusy: v => { busy = v; $('startBtn').disabled = v || !currentFile; },
@@ -629,7 +644,12 @@ function showResult(text, name, seconds, partial, extraNote = '') {
   renderSpeakers();
   $('resultCard').hidden = false;
   $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  saveHistory(name, text, seconds);
+  $('resultText').dataset.itemId = '';
+  $('saveEditBtn').hidden = true;
+  library.saveItem(name, text, seconds).then(item => {
+    if ($('resultText').dataset.name === name && $('resultText').value === text) $('resultText').dataset.itemId = item.id;
+    toast('התמלול נשמר בספרייה');
+  }).catch(e => toast('התמלול לא נשמר בספרייה: ' + e.message));
 }
 
 // The "הורדה" menu: Word, PDF or text, made from what is in the box now (edits included).
@@ -854,93 +874,21 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-chat-open]')) { e.preventDefault(); chatCall('open'); }
 });
 
-// ---------- local history ----------
-
-function loadHistory() {
-  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
-}
-
-// Keeps what fits: when the browser's storage is full, the oldest entries go first.
-function persistHistory(list) {
-  list = list.slice(0, 5);
-  while (list.length) {
-    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); return; } catch { list = list.slice(0, -1); }
-  }
-}
-
-function saveHistory(name, text, seconds) {
-  const list = loadHistory().filter(h => h.folder || h.text !== text);
-  list.unshift({ name, text: text.slice(0, 300000), date: Date.now(), seconds: Math.round(seconds || 0) });
-  persistHistory(list);
-  renderHistory();
-}
-
-// A folder of transcripts (from a Google Drive folder): one history entry, updated as each file is done.
-function saveFolder({ key, name, items }) {
-  const list = loadHistory().filter(h => !(h.folder && h.key === key));
-  list.unshift({ folder: true, key, name, items: items.map(i => ({ ...i, text: i.text.slice(0, 300000) })), date: Date.now() });
-  persistHistory(list);
-  renderHistory();
-}
-
-function openTranscript(name, text, seconds) {
+// Shows a transcript in the result card (from the library, or a file of a Drive folder).
+function openTranscript(name, text, seconds, itemId = '') {
   $('summaryCard').hidden = true;
   $('translateCard').hidden = true;
   $('trOut').hidden = true;
   $('resultText').value = text;
   $('resultText').dataset.name = name;
   $('resultText').dataset.seconds = String(seconds || 0);
+  $('resultText').dataset.itemId = itemId;
+  $('saveEditBtn').hidden = true;
   renderSpeakers();
   $('resultMeta').textContent = name;
   $('resultNote').hidden = true;
   $('resultCard').hidden = false;
   $('resultCard').scrollIntoView({ behavior: 'smooth' });
-}
-
-function renderHistory() {
-  const list = loadHistory();
-  $('historyCard').hidden = !list.length;
-  const ul = $('historyList');
-  ul.textContent = '';
-  list.forEach((h, i) => {
-    const li = document.createElement('li');
-    const name = el('div', 'name', '');
-    name.append(el('div', '', (h.folder ? '📁 ' : '') + h.name));
-    name.append(el('div', 'muted small', fmtDate(h.date) + (h.folder ? ` · ${h.items.length} תמלולים` : '')));
-    const btns = el('div', 'btns', '');
-    const del = el('button', 'btn btn-ghost btn-sm', 'מחיקה');
-    del.onclick = () => {
-      const all = loadHistory();
-      all.splice(i, 1);
-      persistHistory(all);
-      renderHistory();
-    };
-    if (h.folder) {
-      const inner = el('ul', 'history-folder', '');
-      inner.hidden = true;
-      h.items.forEach(it => {
-        const row = el('li', '', '');
-        row.append(el('span', 'name', (it.path ? it.path + ' / ' : '') + it.name));
-        const o = el('button', 'btn btn-ghost btn-sm', 'פתיחה');
-        o.onclick = () => openTranscript(it.name, it.text, it.seconds);
-        row.append(o);
-        inner.append(row);
-      });
-      const toggle = el('button', 'btn btn-ghost btn-sm', 'הצגה');
-      toggle.onclick = () => { inner.hidden = !inner.hidden; toggle.textContent = inner.hidden ? 'הצגה' : 'הסתרה'; };
-      const zipBtn = el('button', 'btn btn-ghost btn-sm', 'ZIP');
-      zipBtn.title = 'כל התמלולים כקבצי Word בקובץ אחד';
-      zipBtn.onclick = () => exportFolder(h.name, h.items).catch(() => toast('לא הצלחנו ליצור את הקובץ'));
-      btns.append(toggle, zipBtn, del);
-      li.append(name, btns, inner);
-    } else {
-      const open = el('button', 'btn btn-ghost btn-sm', 'פתיחה');
-      open.onclick = () => openTranscript(h.name, h.text, h.seconds);
-      btns.append(open, del);
-      li.append(name, btns);
-    }
-    ul.append(li);
-  });
 }
 
 let toastTimer;
