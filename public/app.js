@@ -1,6 +1,6 @@
 import { decodeToMono, planChunks, encodeWav } from './audio.js';
 import { initSummary } from './summary.js';
-import { buildDoc, exportDoc, exportFolder, speakersOf, SPEAKER_COLORS } from './export.js';
+import { buildDoc, exportDoc, exportFolder, folderZip, toBase64, speakersOf, SPEAKER_COLORS } from './export.js';
 import { initDrive } from './drive.js';
 import { initLibrary } from './library.js';
 import { transcribeBySpeaker } from './speakers.js';
@@ -413,7 +413,8 @@ function bindWorkspace() {
 
   $('startBtn').onclick = start;
   library = initLibrary({
-    $, el, api, toast, fmtDate, openTranscript,
+    $, el, api, toast, fmtDate, openTranscript, canEmail: () => !!me?.features?.email, email: () => me?.user?.email || '', upgrade: () => { toast('שליחה במייל זמינה בתוכניות בתשלום'); $('plans').scrollIntoView({ behavior: 'smooth' }); },
+    folderZip, toBase64,
     exportFolder: (name, items) => exportFolder(name, items).catch(e => { toast('לא הצלחנו ליצור את הקובץ'); console.error(e); }),
   });
   initSummary({ $, me: () => me, config: () => config, api, toast, bindExport, el, fmtDate, history: () => library.recent($('resultText').dataset.itemId), fetchText: id => library.getText(id), refreshMe, renderQuota });

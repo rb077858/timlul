@@ -344,6 +344,18 @@
         </div>
         <ul id="historyList" class="history"></ul>
       </div>
+      <dialog id="libShare" class="lib-dialog">
+        <form method="dialog" onsubmit="return false">
+          <p id="libShareTitle" class="lib-dialog-title"></p>
+          <p class="muted small">מי שתוסיפו יראה את התיקייה ואת כל מה שבה (גם תמלולים שתוסיפו אחר כך) בספרייה שלו, בקריאה בלבד, אחרי שיכנס לאתר עם כתובת המייל הזו. כדאי להודיע לו.</p>
+          <div class="share-add">
+            <input id="libShareEmail" type="email" dir="ltr" placeholder="המייל של מי שמשתפים איתו" autocomplete="off" aria-label="מייל">
+            <button id="libShareAdd" class="btn btn-primary btn-sm" type="button">שיתוף</button>
+          </div>
+          <ul id="libShareList" class="share-list"></ul>
+          <div class="actions"><button id="libShareClose" class="btn btn-ghost" type="button">סגירה</button></div>
+        </form>
+      </dialog>
       <dialog id="libMove" class="lib-dialog">
         <form method="dialog" onsubmit="return false">
           <p id="libMoveTitle" class="lib-dialog-title"></p>

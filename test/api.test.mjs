@@ -823,3 +823,61 @@ test('library: transcripts and folders are kept in the account, private, and can
   assert.equal((await j(await L(a, '/items/' + many.items[0].id, 'DELETE'))).ok, true);
   assert.equal((await j(await L(a, '/items/' + many.items[0].id, 'DELETE'))).ok, false);
 });
+
+test('library: a folder can be shared with another user (read-only, live) and sent to my own email', async () => {
+  const L = (email, path, method = 'GET', body) => mf.dispatchFetch(BASE + '/api/library' + path, {
+    method, headers: { ...as(email), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = async r => ({ status: r.status, ...(await r.json()) });
+  const a = 'own@example.com', b = 'guest@example.com', c = 'other@example.com';
+  const f = (await j(await L(a, '/folders', 'POST', { name: 'קורס' }))).folder;
+  const sub = (await j(await L(a, '/folders', 'POST', { name: 'חלק ב', parent: f.id }))).folder;
+  const i1 = (await j(await L(a, '/items', 'POST', { name: 'שיעור 1', text: 'טקסט סודי', folder: f.id }))).item;
+  const priv = (await j(await L(a, '/items', 'POST', { name: 'פרטי', text: 'לא משותף' }))).item;
+
+  assert.equal((await L(a, '/folders/' + f.id + '/share', 'POST', { email: 'not-an-email' })).status, 400);
+  assert.equal((await L(a, '/folders/' + f.id + '/share', 'POST', { email: a })).status, 400, 'not with yourself');
+  assert.equal((await L(c, '/folders/' + f.id + '/share', 'POST', { email: b })).status, 404, 'only the owner shares');
+  assert.equal((await L(a, '/folders/' + f.id + '/share', 'POST', { email: ' Guest@Example.com ' })).status, 200);
+  assert.deepEqual((await j(await L(a, ''))).shares, [{ folder: f.id, email: b }]);
+
+  // the guest sees the folder, what is under it, and can read the transcripts, but nothing else
+  let sh = await j(await L(b, '/shared'));
+  assert.deepEqual(sh.roots.map(r => [r.id, r.name, r.owner]), [[f.id, 'קורס', a]]);
+  assert.deepEqual(sh.folders.map(x => x.id), [sub.id]);
+  assert.deepEqual(sh.items.map(x => x.id), [i1.id]);
+  assert.equal((await j(await L(b, '/shared/items/' + i1.id))).item.text, 'טקסט סודי');
+  assert.equal((await L(b, '/shared/items/' + priv.id)).status, 404, 'an item outside the folder');
+  assert.equal((await L(c, '/shared/items/' + i1.id)).status, 404, 'someone it was not shared with');
+  assert.equal((await L(b, '/items/' + i1.id, 'PUT', { name: 'x' })).status, 404, 'read-only');
+  assert.equal((await L(b, '/folders/' + f.id, 'DELETE')).status, 404);
+  assert.deepEqual((await j(await L(c, '/shared'))).roots, []);
+
+  // live: what the owner adds later is there too
+  const later = (await j(await L(a, '/items', 'POST', { name: 'שיעור 2', text: 'חדש', folder: sub.id }))).item;
+  sh = await j(await L(b, '/shared'));
+  assert.deepEqual(sh.items.map(x => x.id).sort(), [i1.id, later.id].sort());
+  assert.equal((await j(await L(b, '/shared/items/' + later.id))).item.text, 'חדש');
+
+  // the guest leaves, or the owner stops sharing
+  assert.equal((await L(c, '/folders/' + f.id + '/share/' + b, 'DELETE')).status, 404);
+  assert.equal((await L(b, '/folders/' + f.id + '/share/' + encodeURIComponent(b), 'DELETE')).status, 200);
+  assert.deepEqual((await j(await L(b, '/shared'))).roots, []);
+  await L(a, '/folders/' + f.id + '/share', 'POST', { email: b });
+  assert.equal((await L(a, '/folders/' + f.id + '/share/' + encodeURIComponent(b), 'DELETE')).status, 200);
+  assert.equal((await L(b, '/shared/items/' + i1.id)).status, 404);
+  // deleting the folder ends its shares
+  await L(a, '/folders/' + f.id + '/share', 'POST', { email: b });
+  await L(a, '/folders/' + f.id, 'DELETE');
+  assert.deepEqual((await j(await L(b, '/shared'))).roots, []);
+
+  // to my own email: paid plans, as the user, the zip as an attachment
+  const send = email => post('/api/email/folder', email, { name: 'קורס', zip: Buffer.from('PK-zip').toString('base64'), count: 2 });
+  assert.equal((await send('nofree@example.com')).status, 403);
+  dash['mailer@example.com'] = { plan: 'timlul:basic' };
+  assert.equal((await send('mailer@example.com')).status, 200);
+  const call = calls.findLast(x => x.url.includes('/api/email/me'));
+  assert.equal(call.auth, 'Bearer tok-mailer@example.com');
+  assert.match(call.json.attachments[0].filename, /^קורס\.zip$/);
+  assert.equal(Buffer.from(call.json.attachments[0].content, 'base64').toString(), 'PK-zip');
+  assert.equal((await post('/api/email/folder', 'mailer@example.com', { name: 'x', zip: '' })).status, 400);
+});

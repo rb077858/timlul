@@ -1,7 +1,7 @@
 // The user's library: transcripts kept in the account (in the Store), in folders the user makes, available from any device.
 // Everything is private to the signed-in email. The text is the transcript as the user edited it.
 
-export const LIMITS = { folders: 300, items: 2000, itemChars: 3_000_000, totalChars: 150_000_000, depth: 5, name: 120 };
+export const LIMITS = { sharesPerFolder: 30, folders: 300, items: 2000, itemChars: 3_000_000, totalChars: 150_000_000, depth: 5, name: 120 };
 
 const clean = (s, max = LIMITS.name) => String(s ?? '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -14,6 +14,8 @@ export function libraryTables(sql) {
       id TEXT PRIMARY KEY, email TEXT NOT NULL, folder TEXT, name TEXT NOT NULL, text TEXT NOT NULL, seconds REAL NOT NULL DEFAULT 0,
       created INTEGER NOT NULL, updated INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS lib_items_email ON lib_items(email, folder);
+    CREATE TABLE IF NOT EXISTS lib_shares (folder TEXT NOT NULL, owner TEXT NOT NULL, with_email TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (folder, with_email));
+    CREATE INDEX IF NOT EXISTS lib_shares_with ON lib_shares(with_email);
   `);
 }
 
@@ -25,7 +27,59 @@ export const libraryMethods = {
     return {
       folders: this.sql.exec('SELECT id, name, parent, created FROM lib_folders WHERE email = ? ORDER BY name', email).toArray(),
       items: this.sql.exec('SELECT id, folder, name, seconds, created, updated, LENGTH(text) AS chars FROM lib_items WHERE email = ? ORDER BY created DESC', email).toArray(),
+      shares: this.libMyShares(email),
     };
+  },
+
+  // Who each of my folders is shared with.
+  libMyShares(email) {
+    return this.sql.exec('SELECT folder, with_email AS email FROM lib_shares WHERE owner = ? ORDER BY created', email).toArray();
+  },
+
+  libShare(owner, folderId, withEmail) {
+    withEmail = String(withEmail || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(withEmail) || withEmail.length > 200) return { error: 'bad_request', message: 'כתובת המייל לא תקינה' };
+    if (withEmail === owner) return { error: 'bad_request', message: 'זו הכתובת שלך' };
+    if (!this.libFolder(owner, folderId)) return { error: 'not_found', message: 'התיקייה לא נמצאה' };
+    if (this.one('SELECT COUNT(*) AS n FROM lib_shares WHERE folder = ?', folderId).n >= LIMITS.sharesPerFolder) return { error: 'limit', message: 'התיקייה כבר משותפת עם המספר המרבי של אנשים' };
+    this.sql.exec('INSERT OR IGNORE INTO lib_shares (folder, owner, with_email, created) VALUES (?, ?, ?, ?)', folderId, owner, withEmail, Date.now());
+    return { ok: true, email: withEmail };
+  },
+
+  // The owner stops sharing with someone, or the one it was shared with leaves.
+  libUnshare(who, folderId, withEmail) {
+    withEmail = String(withEmail || '').trim().toLowerCase();
+    const row = this.one('SELECT owner FROM lib_shares WHERE folder = ? AND with_email = ?', folderId, withEmail);
+    if (!row || (row.owner !== who && withEmail !== who)) return { error: 'not_found', message: 'השיתוף לא נמצא' };
+    removed(this.sql, 'DELETE FROM lib_shares WHERE folder = ? AND with_email = ?', folderId, withEmail);
+    return { ok: true };
+  },
+
+  // What was shared with me: the shared folders, everything under them, and the transcripts (names only).
+  libSharedWithMe(email) {
+    const roots = this.sql.exec(
+      `SELECT s.folder AS id, f.name, s.owner, s.created FROM lib_shares s JOIN lib_folders f ON f.id = s.folder AND f.email = s.owner
+       WHERE s.with_email = ? ORDER BY s.created DESC`, email).toArray();
+    const folders = [];
+    const items = [];
+    for (const r of roots) {
+      const ids = [r.id];
+      for (let i = 0; i < ids.length; i++) {
+        for (const c of this.sql.exec('SELECT id, name, parent FROM lib_folders WHERE parent = ? AND email = ? ORDER BY name', ids[i], r.owner).toArray()) { ids.push(c.id); folders.push(c); }
+      }
+      for (const id of ids) items.push(...this.sql.exec('SELECT id, folder, name, seconds, created, updated, LENGTH(text) AS chars FROM lib_items WHERE folder = ? AND email = ? ORDER BY created DESC', id, r.owner).toArray());
+    }
+    return { roots, folders, items };
+  },
+
+  // A transcript of someone else, if it is in a folder shared with me.
+  libSharedItem(email, id) {
+    const it = this.one('SELECT id, email AS owner, folder, name, text, seconds, created, updated FROM lib_items WHERE id = ?', id);
+    if (!it || !it.folder) return null;
+    for (const r of this.sql.exec('SELECT folder FROM lib_shares WHERE with_email = ? AND owner = ?', email, it.owner).toArray()) {
+      if (this.libInside(it.owner, it.folder, r.folder)) { const { owner, ...rest } = it; return { ...rest, owner_email: owner }; }
+    }
+    return null;
   },
 
   libItem(email, id) {
@@ -87,6 +141,7 @@ export const libraryMethods = {
     }
     let items = 0;
     for (const f of all) {
+      removed(this.sql, 'DELETE FROM lib_shares WHERE folder = ?', f);
       items += removed(this.sql, 'DELETE FROM lib_items WHERE folder = ? AND email = ?', f, email);
       this.sql.exec('DELETE FROM lib_folders WHERE id = ? AND email = ?', f, email);
     }

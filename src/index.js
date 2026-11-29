@@ -3,7 +3,7 @@ import { transcribeWav, diarizeWav, parseWavHeader, MAX_UPLOAD_BYTES, MAX_REFS, 
 import { youtubeAudio, youtubeConfigured } from './youtube.js';
 import { driveLink, isDriveId, listFolder, driveFile, fileName, isMedia } from './drive.js';
 import { translate, TRANSLATE_LANGS } from './translate.js';
-import { sendTranscriptEmail } from './mail.js';
+import { sendTranscriptEmail, sendFolderEmail } from './mail.js';
 import { authenticate, userPlan, clientId } from './sso.js';
 import { adminManifest, adminAction } from './admin.js';
 import { uploadFile, summarize, summaryLevel, addonLeft, MAX_FILE_BYTES } from './summary.js';
@@ -63,6 +63,7 @@ async function route(request, env, url) {
   if (path === '/api/drive/file' && method === 'GET') return driveGet(env, store, user, url);
   if (path.startsWith('/api/library')) return library(request, store, user, path, method);
   if (path === '/api/email' && method === 'POST') return email(request, env, store, user);
+  if (path === '/api/email/folder' && method === 'POST') return emailFolder(request, env, store, user);
   if (path === '/api/summary/file' && method === 'POST') {
     const ent = await entitlement(env, store, user);
     const r = await uploadFile(request, env, store, user, ent.plan, await addonLeft(store, user.email, ent.addons));
@@ -353,6 +354,12 @@ async function library(request, store, user, path, method) {
   const email = user.email;
   const reply = r => (r.error ? json(r, r.error === 'not_found' ? 404 : r.error === 'limit' || r.error === 'too_large' ? 413 : 400) : json(r));
   if (path === '/api/library' && method === 'GET') return json(await store.libList(email));
+  if (path === '/api/library/shared' && method === 'GET') return json(await store.libSharedWithMe(email));
+  let sm = path.match(/^\/api\/library\/shared\/items\/([\w-]{10,60})$/);
+  if (sm && method === 'GET') { const it = await store.libSharedItem(email, sm[1]); return it ? json({ item: it }) : json({ error: 'not_found', message: 'התמלול לא נמצא או שלא משותף איתך' }, 404); }
+  sm = path.match(/^\/api\/library\/folders\/([\w-]{10,60})\/share(?:\/([^/]+))?$/);
+  if (sm && method === 'POST' && !sm[2]) return reply(await store.libShare(email, sm[1], (await readJson(request)).email));
+  if (sm && method === 'DELETE' && sm[2]) return reply(await store.libUnshare(email, sm[1], decodeURIComponent(sm[2])));
   const body = method === 'POST' || method === 'PUT' ? await readJson(request) : {};
   if (path === '/api/library/items' && method === 'POST') {
     // one, or several at once (the first time, what was kept in the browser comes over)
@@ -396,6 +403,18 @@ async function readAtLeast(reader, n) {
 }
 
 // ---------- email ----------
+
+// A library folder, zipped by the page, to the user's own address (same rule as the single transcript: paid plans).
+async function emailFolder(request, env, store, user) {
+  const ent = await entitlement(env, store, user);
+  if (!ent.plan.email) return json({ error: 'upgrade', message: 'שליחה במייל זמינה בתוכניות בתשלום' }, 403);
+  const { name, zip, count } = await readJson(request);
+  if (typeof zip !== 'string' || !zip || !/^[A-Za-z0-9+/=]+$/.test(zip)) return json({ error: 'bad_request', message: 'אין מה לשלוח' }, 400);
+  if (zip.length > 20 * 1024 * 1024) return json({ error: 'too_large', message: 'התיקייה גדולה מדי לשליחה במייל. אפשר להוריד אותה כ-ZIP' }, 413);
+  if (!(await store.allowEmail(user.email, EMAILS_PER_DAY))) return json({ error: 'rate_limited', message: 'שלחת יותר מדי מיילים היום' }, 429);
+  await sendFolderEmail(env, { authorization: request.headers.get('Authorization'), folderName: String(name || 'תמלולים').slice(0, 100), zipBase64: zip, count: Math.max(1, Math.min(9999, Number(count) || 1)) });
+  return json({ ok: true, to: user.email });
+}
 
 async function email(request, env, store, user) {
   const ent = await entitlement(env, store, user);
