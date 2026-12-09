@@ -24,11 +24,11 @@ const PENDING_COUPON = 'timlul:coupon';
 init();
 
 async function init() {
-  try {
-    config = await (await fetch('/api/config')).json();
-  } catch {
-    config = { ssoClientId: 'timlul', strongWeight: 2, planDefaults: {} };
-  }
+  // Sign-in starts at once, next to the config request (after coming back from the login page the SDK has a
+  // code to exchange, and that should not wait for the config).
+  const configLoaded = fetch('/api/config').then(r => r.json()).catch(() => ({ ssoClientId: 'timlul', strongWeight: 2, planDefaults: {} }));
+  if (window.ReemAuth) auth = window.ReemAuth.init({ clientId: 'timlul' });
+  config = await configLoaded;
   renderStaticConfig();
 
   if (!window.ReemAuth) {
@@ -36,7 +36,7 @@ async function init() {
     $('sdkError').hidden = false;
     return;
   }
-  auth = window.ReemAuth.init({ clientId: config.ssoClientId });
+  if (config.ssoClientId !== 'timlul') auth = window.ReemAuth.init({ clientId: config.ssoClientId });
   auth.billing.catalog().then(c => { catalog = c; renderStaticConfig(); renderPlans(); })
     .catch(() => { $('plansGrid').textContent = 'לא הצלחנו לטעון את התוכניות. נסו לרענן.'; });
   auth.onChange(onUser);

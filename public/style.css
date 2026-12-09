@@ -416,3 +416,9 @@ th, td { text-align: start; padding: 8px; border-bottom: 1px solid var(--rule); 
 .share-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; direction: ltr; }
 .history .lib-section { font-weight: 700; color: var(--ink-2); font-size: .9rem; padding: 14px 0 4px; border-top: 1.5px solid var(--ink); display: block; }
 .history .lib-badge { font-size: .8rem; margin-inline-start: 6px; }
+
+/* the account area while we find out whether someone is signed in */
+.auth-spin { width: 20px; height: 20px; border: 2px solid var(--rule); border-top-color: var(--stamp); border-radius: 50%; animation: authspin .7s linear infinite; display: inline-block; }
+.auth-spin[hidden] { display: none; }
+@keyframes authspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .auth-spin { animation-duration: 2s; } }
