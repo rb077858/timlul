@@ -57,6 +57,10 @@ async function route(request, env, url) {
   await store.touchUser(user.email, user.name);
 
   if (path === '/api/me' && method === 'GET') return json(await accountState(env, store, user));
+  // No verified phone (and reem.bi holds the plans back): nothing that costs minutes works. The saved library does.
+  if (user.access?.phone_restricted && ['/api/transcribe', '/api/youtube', '/api/drive/file', '/api/summary/file', '/api/summarize', '/api/translate', '/api/email', '/api/email/folder'].includes(path)) {
+    return json({ error: 'phone_required', message: 'כדי לתמלל צריך לאמת מספר טלפון בחשבון שלכם (login.reembir.com)' }, 403);
+  }
   if (path === '/api/transcribe' && method === 'POST') return transcribe(request, env, store, user, url);
   if (path === '/api/youtube' && method === 'GET') return youtubeFetch(request, env, store, user, url);
   if (path === '/api/drive/list' && method === 'GET') return driveList(env, store, user, url);
@@ -153,8 +157,8 @@ function publicConfig(env) {
 
 // The minutes renew at the start of every calendar month.
 async function entitlement(env, store, user) {
-  const { plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons } = userPlan(env, user);
-  return { plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons, periodStart: monthStart(), periodEnd: nextMonthStart() };
+  const { plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons, phoneRequired } = userPlan(env, user);
+  return { phoneRequired, plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons, periodStart: monthStart(), periodEnd: nextMonthStart() };
 }
 
 // Extra minutes (packs + partner-program gifts) form one pool, used after the monthly quota.
@@ -178,6 +182,7 @@ async function accountState(env, store, user) {
     user: { email: user.email, name: user.name },
     plan: { key: ent.plan.key, name: ent.plan.name, credits: unlimited ? null : ent.plan.credits },
     unlimited,
+    phoneRequired: !!ent.phoneRequired,
     features: { strong: !!ent.plan.strong, email: !!ent.plan.email, diarize: !!ent.plan.diarize, translate: ent.plan.translate !== false },
     // AI summaries: what this plan may do, and whether the one trial summary is still there.
     summary: (l => {

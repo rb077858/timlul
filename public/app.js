@@ -159,7 +159,13 @@ function renderQuota() {
     else if (usable > 0) detail += `כולל ${fmtMinutes(usable)} דקות נוספות. עוד ${fmtMinutes(extra - usable)} דקות מחבילות שמורות לך, וזמינות עם מנוי לתוכנית Premium.`;
     else detail += `${fmtMinutes(extra)} דקות מחבילות שמורות לך, וזמינות עם מנוי לתוכנית Premium.`;
   }
+  if (me.phoneRequired) detail = 'כדי לתמלל צריך לאמת מספר טלפון בחשבון. ';
   $('quotaDetail').textContent = detail;
+  if (me.phoneRequired) {
+    const a = document.createElement('a');
+    a.href = auth.accountUrl(); a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'לאימות הטלפון';
+    $('quotaDetail').append(a);
+  }
   renderPartner();
   $('cancelBtn').hidden = !active;
   applyFeatures();
@@ -542,6 +548,7 @@ async function transcribeCore(file, progress) {
   const needed = (totalSeconds / 60) * weight;
 
   await refreshMe();
+  if (me?.phoneRequired) throw new Error('כדי לתמלל צריך לאמת מספר טלפון בחשבון (login.reembir.com).');
   if (me && !me.unlimited && needed > me.remaining + 0.01) {
     const e = new Error(`הקובץ צריך ${fmtMinutes(needed)} דקות מהמכסה, ונותרו לך ${fmtMinutes(me.remaining)}. ` +
       (kind === 'strong' ? 'אפשר לנסות את המודל המהיר, או ' : '') +

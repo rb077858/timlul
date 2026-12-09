@@ -49,6 +49,14 @@ function pickFeatures(f) {
 // What the user may do: their plan in the dashboard + its JSON + their personal permissions.
 export function userPlan(env, user) {
   const access = user.access || {};
+  // The account has no verified phone and reem.bi holds the plans back for it: no minutes, nothing to spend.
+  if (access.phone_restricted) {
+    return {
+      plan: { key: 'phone', name: 'נדרש אימות טלפון', credits: 0, strong: false, email: false, summary: 0, diarize: false, translate: false },
+      addons: { summaries: 0, files: 0 }, expiresAt: null, subscription: null,
+      packs: { eligible: false, bought: 0, bonus: 0 }, affiliate: null, affiliateProgram: null, phoneRequired: true,
+    };
+  }
   const id = access.plan?.id || '';
   const prefix = clientId(env) + ':';
   const key = id.startsWith(prefix) ? id.slice(prefix.length) : 'free';

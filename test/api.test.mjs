@@ -35,6 +35,7 @@ function accessFor(email) {
     rewards: { totals: { ...(a.bonus ? { minutes: a.bonus } : {}), ...(a.addons || {}) }, count: a.bonus ? 1 : 0 },
     affiliate: a.affiliate || null,
     affiliate_program: a.program || null,
+    ...(a.phone ? { phone_blocked: true, phone_restricted: true, plan: null, features: {} } : {}),
   };
 }
 
@@ -228,6 +229,17 @@ test('free plan cannot email; paid plans can', async () => {
   assert.equal(sent.to, undefined);
   assert.equal(sent.attachments[0].filename, 'meeting.txt');
   assert.equal(Buffer.from(sent.attachments[0].content, 'base64').toString('utf8'), '﻿תמלול לדוגמה');
+});
+
+test('a user whose phone is not verified (reem.bi holds the plans back) has no minutes and cannot transcribe', async () => {
+  dash['ph@example.com'] = { phone: true, bonus: 30, packs: 50 };
+  const m = await me('ph@example.com');
+  assert.equal(m.phoneRequired, true);
+  assert.equal(m.remaining, 0, 'not even the gift minutes');
+  const r = await post('/api/summarize', 'ph@example.com', { text: 'שלום' });
+  assert.equal(r.status, 403);
+  assert.equal((await r.json()).error, 'phone_required');
+  assert.equal((await mf.dispatchFetch(BASE + '/api/library', { headers: as('ph@example.com') })).status, 200, 'the saved library still opens');
 });
 
 test('the plan, its minutes and its features come from reem.bi', async () => {
