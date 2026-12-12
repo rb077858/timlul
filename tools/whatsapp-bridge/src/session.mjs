@@ -358,9 +358,10 @@ export class Session {
   }
 
   /**
-   * A reply in the same chat that only my own devices receive (my phone, WhatsApp Web/Desktop): an ordinary message
-   * to the chat whose recipients are my devices alone, so the other side never gets it and it shows one tick.
-   * Not an official WhatsApp feature. Throws if WhatsApp's server refuses it (the caller then uses the group).
+   * The transcript for my own devices only (my phone, WhatsApp Web/Desktop), in the chat of the voice message.
+   * The message is addressed to me, not to the chat: the chat is named only inside the encrypted content
+   * (deviceSentMessage), so nothing at all is queued for the other side. (Addressing it to the chat made WhatsApp
+   * show them "waiting for this message".) Not an official WhatsApp feature. Throws if the server refuses it.
    */
   async sendOnlyToMe(m, text) {
     const sock = this.sock;
@@ -375,14 +376,13 @@ export class Session {
 
     const quotedFrom = m.key.fromMe ? myself : (m.key.participant || chat);
     const content = { extendedTextMessage: { text, contextInfo: { stanzaId: m.key.id, participant: quotedFrom, quotedMessage: m.message } } };
-    // In a private chat my other devices learn the chat from deviceSentMessage; in a group from the stanza itself.
-    const payload = isGroupJid(chat) ? content : { deviceSentMessage: { destinationJid: chat, message: content } };
+    const payload = { deviceSentMessage: { destinationJid: chat, message: content } };
     await sock.assertSessions(mine, false);
     const { nodes, shouldIncludeDeviceIdentity } = await sock.createParticipantNodes(mine, payload, {});
     if (!nodes.length) throw new Error('could not encrypt for my devices');
 
     const id = generateMessageIDV2(meId);
-    const stanza = { tag: 'message', attrs: { id, to: chat, type: 'text' }, content: [{ tag: 'participants', attrs: {}, content: nodes }] };
+    const stanza = { tag: 'message', attrs: { id, to: myself, type: 'text' }, content: [{ tag: 'participants', attrs: {}, content: nodes }] };
     if (shouldIncludeDeviceIdentity) stanza.content.push({ tag: 'device-identity', attrs: {}, content: encodeSignedDeviceIdentity(sock.authState.creds.account, true) });
     const ack = waitForAck(sock, id, 15000);
     await sock.sendNode(stanza);
