@@ -119,6 +119,8 @@ async function refreshMe(fresh) {
   renderQuota();
   if (planSignature() !== plansSignature) renderPlans();
   $('adminLink').hidden = !me.isAdmin;
+  // WhatsApp voice messages: only shown to whom the server allows it (in testing).
+  $('waLink').hidden = !me.whatsapp;
 }
 
 // ---------- quota card ----------
