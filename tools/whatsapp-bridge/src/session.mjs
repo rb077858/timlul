@@ -8,7 +8,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, normalizeMessageContent,
-  generateWAMessageFromContent, jidNormalizedUser, isLidUser, jidDecode,
+  jidNormalizedUser, isLidUser, jidDecode, generateMessageIDV2, encodeSignedDeviceIdentity,
 } from 'baileys';
 import { decide, voiceOf, isGroupJid, bareJid, inChatText, digestText, formatCode } from './rules.mjs';
 
@@ -324,31 +324,36 @@ export class Session {
   }
 
   /**
-   * A reply in the same chat that only my own phone receives: WhatsApp delivers it to one device of mine and to
-   * no one else, so the other side never gets it (it stays with one tick). Not an official WhatsApp feature.
+   * A reply in the same chat that only my own devices receive (my phone, WhatsApp Web/Desktop): an ordinary message
+   * to the chat whose recipients are my devices alone, so the other side never gets it and it shows one tick.
+   * Not an official WhatsApp feature. Throws if WhatsApp's server refuses it (the caller then uses the group).
    */
   async sendOnlyToMe(m, text) {
+    const sock = this.sock;
     const chat = m.key.remoteJid;
-    const me = this.sock.user;
-    const quotedFrom = m.key.fromMe ? jidNormalizedUser(me.id) : (m.key.participant || chat);
+    const { id: meId, lid: meLid } = sock.authState.creds.me;
+    const lidChat = isLidUser(m.key.participant || chat) || m.key.addressingMode === 'lid';
+    const myself = lidChat && meLid ? jidNormalizedUser(meLid) : jidNormalizedUser(meId);
+    // All my devices but this one (the bridge itself).
+    const devices = await sock.getUSyncDevices([myself], true, false);
+    const mine = [...new Set(devices.map(d => d.jid))].filter(j => j && j !== meId && j !== meLid);
+    if (!mine.length) throw new Error('no device of mine to send to');
+
+    const quotedFrom = m.key.fromMe ? myself : (m.key.participant || chat);
     const content = { extendedTextMessage: { text, contextInfo: { stanzaId: m.key.id, participant: quotedFrom, quotedMessage: m.message } } };
-    // My phone (device 0), addressed the way the chat addresses people first (LID or phone number), then the other way.
-    const lidChat = isLidUser(m.key.participant || chat);
-    const ids = [lidChat && me.lid ? me.lid : me.id, lidChat ? me.id : me.lid].filter(Boolean).map(j => jidNormalizedUser(j));
-    let last;
-    for (const jid of [...new Set(ids)]) {
-      const msg = generateWAMessageFromContent(chat, content, { userJid: me.id });
-      try {
-        // awaitServerAck: a message WhatsApp's server refuses (e.g. 479) throws here instead of vanishing.
-        await this.sock.relayMessage(chat, msg.message, { messageId: msg.key.id, participant: { jid, count: 1 }, awaitServerAck: true });
-        this.logger.info({ sid: this.sid, to: jid }, 'only-me message accepted by WhatsApp');
-        return;
-      } catch (e) {
-        last = e;
-        this.logger.warn({ sid: this.sid, to: jid, err: e.message, code: e.output?.statusCode }, 'only-me message refused');
-      }
-    }
-    throw last || new Error('no own device to send to');
+    // In a private chat my other devices learn the chat from deviceSentMessage; in a group from the stanza itself.
+    const payload = isGroupJid(chat) ? content : { deviceSentMessage: { destinationJid: chat, message: content } };
+    await sock.assertSessions(mine, false);
+    const { nodes, shouldIncludeDeviceIdentity } = await sock.createParticipantNodes(mine, payload, {});
+    if (!nodes.length) throw new Error('could not encrypt for my devices');
+
+    const id = generateMessageIDV2(meId);
+    const stanza = { tag: 'message', attrs: { id, to: chat, type: 'text' }, content: [{ tag: 'participants', attrs: {}, content: nodes }] };
+    if (shouldIncludeDeviceIdentity) stanza.content.push({ tag: 'device-identity', attrs: {}, content: encodeSignedDeviceIdentity(sock.authState.creds.account, true) });
+    const ack = waitForAck(sock, id, 15000);
+    await sock.sendNode(stanza);
+    await ack;
+    this.logger.info({ sid: this.sid, devices: mine.length }, 'only-me message accepted by WhatsApp');
   }
 
   async groupName(jid) {
@@ -372,6 +377,20 @@ function skipReason(settings, chat, fromMe, tamlulim) {
   const rule = isGroupJid(chat) ? settings.groups : settings.private;
   if (rule.mode === 'off') return (isGroupJid(chat) ? 'groups' : 'private chats') + ' are off';
   return 'this chat is not in the chosen list (' + rule.mode + ')';
+}
+
+// The server's answer to a message I sent: resolves on success, throws on an error (e.g. 479) or silence.
+function waitForAck(sock, id, ms) {
+  return new Promise((resolve, reject) => {
+    const done = (fn, v) => { clearTimeout(timer); sock.ws.off('CB:ack,class:message', on); fn(v); };
+    const on = node => {
+      if (node.attrs?.id !== id) return;
+      if (node.attrs.error) done(reject, Object.assign(new Error('WhatsApp refused it (' + node.attrs.error + ')'), { code: node.attrs.error }));
+      else done(resolve);
+    };
+    const timer = setTimeout(() => done(reject, new Error('no answer from WhatsApp')), ms);
+    sock.ws.on('CB:ack,class:message', on);
+  });
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
