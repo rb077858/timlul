@@ -64,8 +64,13 @@ export class Session {
   async refreshSettings() {
     try {
       const r = await this.worker.settings(this.sid);
+      const before = JSON.stringify([this.allowed, this.settings]);
       this.settings = r.settings;
       this.allowed = !!r.allowed;
+      if (JSON.stringify([this.allowed, this.settings]) !== before) {
+        const st = r.settings || {};
+        this.logger.info({ sid: this.sid, allowed: this.allowed, enabled: st.enabled, private: st.private?.mode + ' → ' + st.private?.deliver, groups: st.groups?.mode + ' → ' + st.groups?.deliver }, 'settings from the site');
+      }
     } catch (e) {
       this.logger.warn({ sid: this.sid, err: e.message }, 'settings not loaded');
     }
@@ -269,11 +274,14 @@ export class Session {
     const content = normalizeMessageContent(m.message);
     const voice = voiceOf(content);
     if (!voice) return;
-    if (!this.settings) await this.refreshSettings();
-    if (!this.allowed) return;
     const chat = m.key.remoteJid;
+    const log = this.logger.child({ sid: this.sid, chat, id: m.key.id });
+    log.info({ seconds: voice.seconds, fromMe: !!m.key.fromMe }, '🎙️ voice message received');
+    if (!this.settings) await this.refreshSettings();
+    if (!this.settings) return log.warn('skipped: the settings could not be loaded from the site (see the warning above)');
+    if (!this.allowed) return log.warn('skipped: the site says this account may not use the service (WA_ALLOWED_EMAILS)');
     const plan = decide(this.settings, { chat, chatAlt: m.key.remoteJidAlt, fromMe: !!m.key.fromMe }, this.meta.tamlulim);
-    if (!plan) return;
+    if (!plan) return log.info({ reason: skipReason(this.settings, chat, !!m.key.fromMe, this.meta.tamlulim) }, 'skipped by the settings');
 
     const isGroup = isGroupJid(chat);
     const chatName = isGroup ? await this.groupName(chat) : (this.meta.chats[bareJid(chat)]?.name || m.pushName || '');
@@ -283,16 +291,19 @@ export class Session {
     let audio = new Uint8Array(0);
     if (seconds <= (this.settings.maxMinutes || 10) * 60) {
       audio = await downloadMediaMessage(m, 'buffer', {}, { logger: this.logger, reuploadRequest: this.sock.updateMediaMessage });
+      log.info({ bytes: audio.length }, 'audio downloaded, sending to the site');
     }
     let r;
     try {
       r = await this.worker.transcribe(this.sid, audio, { seconds, chat: chatName, sender, isGroup, mimetype: voice.mimetype });
     } catch (e) {
+      log.warn({ code: e.code, status: e.status, err: e.message }, 'the site did not transcribe it');
       if (['quota', 'stale', 'phone_required', 'not_allowed'].includes(e.code)) await this.notice(e.code, '⚠️ ' + e.message);
-      else if (e.code !== 'too_long') this.logger.warn({ sid: this.sid, err: e.message }, 'transcription refused');
       return;
     }
+    log.info({ chars: (r.text || '').length, credits: r.credits }, 'transcribed');
     await this.deliver(m, plan.deliver, r.text, { sender, chat: chatName, isGroup, seconds, ts: Number(m.messageTimestamp) });
+    log.info({ deliver: plan.deliver }, '✅ sent');
   }
 
   async deliver(m, how, text, info) {
@@ -341,6 +352,15 @@ export class Session {
     this.saveMeta();
     await this.sock.sendMessage(this.digestJid(), { text }).catch(() => {});
   }
+}
+
+function skipReason(settings, chat, fromMe, tamlulim) {
+  if (!settings.enabled) return 'the service is paused on the site';
+  if (chat === tamlulim) return 'this is the תמלולים group';
+  if (fromMe && !settings.own) return 'my own voice message (turn on "גם הודעות קוליות שאני שולח")';
+  const rule = isGroupJid(chat) ? settings.groups : settings.private;
+  if (rule.mode === 'off') return (isGroupJid(chat) ? 'groups' : 'private chats') + ' are off';
+  return 'this chat is not in the chosen list (' + rule.mode + ')';
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
