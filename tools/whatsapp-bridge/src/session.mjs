@@ -330,14 +330,25 @@ export class Session {
   async sendOnlyToMe(m, text) {
     const chat = m.key.remoteJid;
     const me = this.sock.user;
-    // Address myself the way the chat addresses people (phone number or LID).
-    const lidChat = isLidUser(m.key.participant || chat);
-    const myPhone = lidChat && me.lid ? jidNormalizedUser(me.lid) : jidNormalizedUser(me.id);
     const quotedFrom = m.key.fromMe ? jidNormalizedUser(me.id) : (m.key.participant || chat);
-    const msg = generateWAMessageFromContent(chat, {
-      extendedTextMessage: { text, contextInfo: { stanzaId: m.key.id, participant: quotedFrom, quotedMessage: m.message } },
-    }, { userJid: me.id });
-    await this.sock.relayMessage(chat, msg.message, { messageId: msg.key.id, participant: { jid: myPhone, count: 0 } });
+    const content = { extendedTextMessage: { text, contextInfo: { stanzaId: m.key.id, participant: quotedFrom, quotedMessage: m.message } } };
+    // My phone (device 0), addressed the way the chat addresses people first (LID or phone number), then the other way.
+    const lidChat = isLidUser(m.key.participant || chat);
+    const ids = [lidChat && me.lid ? me.lid : me.id, lidChat ? me.id : me.lid].filter(Boolean).map(j => jidNormalizedUser(j));
+    let last;
+    for (const jid of [...new Set(ids)]) {
+      const msg = generateWAMessageFromContent(chat, content, { userJid: me.id });
+      try {
+        // awaitServerAck: a message WhatsApp's server refuses (e.g. 479) throws here instead of vanishing.
+        await this.sock.relayMessage(chat, msg.message, { messageId: msg.key.id, participant: { jid, count: 1 }, awaitServerAck: true });
+        this.logger.info({ sid: this.sid, to: jid }, 'only-me message accepted by WhatsApp');
+        return;
+      } catch (e) {
+        last = e;
+        this.logger.warn({ sid: this.sid, to: jid, err: e.message, code: e.output?.statusCode }, 'only-me message refused');
+      }
+    }
+    throw last || new Error('no own device to send to');
   }
 
   async groupName(jid) {
