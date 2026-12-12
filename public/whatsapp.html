@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>תמלולי | הודעות קוליות בוואטסאפ</title>
+  <meta name="robots" content="noindex">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Frank+Ruhl+Libre:wght@500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <meta name="theme-color" content="#f3eee3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="whatsapp.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a1814'/%3E%3Cpath d='M8 13v6M12 9v14M16 12v8M20 7v18M24 13v6' stroke='%23f5d63f' stroke-width='2.6'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/">
+        <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5 13v6M11 8v16M17 11v10M23 5v22M29 13v6"/></svg></span>
+        תמלולי
+      </a>
+      <nav class="topnav">
+        <a href="/">לתמלול קבצים</a>
+        <div class="auth-area">
+          <span class="auth-spin" id="authLoading" role="status" aria-label="טוען"></span>
+          <span id="userName" class="user-name" hidden></span>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap wa">
+    <section class="wa-head">
+      <p class="wa-kicker">בבדיקה · גלוי רק לכם</p>
+      <h1>הודעות קוליות בוואטסאפ,<br><span class="wa-mark">כטקסט</span>.</h1>
+      <p class="muted wa-lead">מחברים את הוואטסאפ פעם אחת, וכל הודעה קולית שתבחרו מתומללת לבד, ממש בתוך הוואטסאפ.</p>
+      <div id="statusRow" class="wa-status" hidden>
+        <span id="statusPill" class="pill"></span>
+        <span id="serviceNote" class="muted small"></span>
+      </div>
+    </section>
+
+    <p id="pageError" class="notice notice-error" hidden></p>
+    <div id="signedOut" class="card center" hidden>
+      <h2>צריך להתחבר</h2>
+      <p class="muted">כדי לחבר וואטסאפ, התחברו לחשבון תמלולי.</p>
+      <button id="loginBtn" class="btn btn-primary">התחברות</button>
+    </div>
+    <div id="unavailable" class="card center" hidden>
+      <h2>הדף הזה עוד לא זמין</h2>
+      <p class="muted">תמלול הודעות קוליות בוואטסאפ נמצא בבדיקה ויפתח בקרוב למנויים.</p>
+      <a class="btn btn-ghost" href="/">חזרה לאתר</a>
+    </div>
+
+    <div id="app" hidden>
+      <p id="offlineBanner" class="notice wa-offline" hidden>
+        <strong>השירות כבוי כרגע.</strong> המחשב שמריץ את החיבור לוואטסאפ לא פעיל. ההגדרות נשמרות, והתמלול ימשיך כשהשירות יחזור.
+      </p>
+
+      <!-- ===== linking ===== -->
+      <section id="linkCard" class="card wa-link" hidden>
+        <div class="wa-card-head">
+          <span class="wa-step">01</span>
+          <div>
+            <h2>חיבור הוואטסאפ</h2>
+            <p class="muted small">דרך "מכשירים מקושרים", כמו וואטסאפ ווב. אפשר לנתק בכל רגע, מהאתר או מהטלפון.</p>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="דרך החיבור">
+          <button role="tab" id="tabQr" aria-controls="paneQr" class="tab">סריקת קוד QR <span class="muted small">· במחשב</span></button>
+          <button role="tab" id="tabCode" aria-controls="paneCode" class="tab">קוד בן 8 תווים <span class="muted small">· בטלפון</span></button>
+        </div>
+
+        <div id="paneQr" role="tabpanel" aria-labelledby="tabQr" class="pane">
+          <div class="link-grid">
+            <ol class="steps">
+              <li>פותחים את <b>וואטסאפ</b> בטלפון</li>
+              <li>נכנסים ל<b>הגדרות</b> (באייפון) או לתפריט <b>⋮</b> (באנדרואיד)</li>
+              <li>בוחרים <b>מכשירים מקושרים</b> ← <b>קישור מכשיר</b></li>
+              <li>מכוונים את המצלמה לקוד שכאן</li>
+            </ol>
+            <div class="qr-box">
+              <div id="qrIdle" class="qr-idle">
+                <button id="qrStart" class="btn btn-primary">הצגת קוד QR</button>
+              </div>
+              <img id="qrImg" alt="קוד QR לחיבור וואטסאפ" hidden>
+              <div id="qrWait" class="qr-wait" hidden><span class="auth-spin"></span><span>יוצרים קוד…</span></div>
+              <div id="qrExpired" class="qr-idle" hidden>
+                <p class="small muted">הקוד פג.</p>
+                <button id="qrRetry" class="btn btn-primary btn-sm">קוד חדש</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="paneCode" role="tabpanel" aria-labelledby="tabCode" class="pane" hidden>
+          <form id="codeForm" class="code-form" novalidate>
+            <label for="phone" class="field-label">מספר הוואטסאפ שלכם</label>
+            <div class="phone-row">
+              <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="050-123-4567" dir="ltr" required>
+              <button id="codeBtn" class="btn btn-primary" type="submit">קבלת קוד</button>
+            </div>
+            <p class="muted small">מספר ישראלי אפשר לכתוב כרגיל. מספר מחו"ל: עם קידומת המדינה (למשל ‎+44…).</p>
+          </form>
+          <div id="codeOut" class="code-out" hidden>
+            <p class="small muted">הקוד שלכם:</p>
+            <button id="codeValue" class="code-value" type="button" title="העתקה" dir="ltr"></button>
+            <ol class="steps">
+              <li>בוואטסאפ: <b>מכשירים מקושרים</b> ← <b>קישור מכשיר</b></li>
+              <li>מקישים על <b>קישור באמצעות מספר טלפון</b> (בתחתית מסך הסריקה)</li>
+              <li>מקלידים את הקוד. הדף יתעדכן לבד.</li>
+            </ol>
+            <button id="codeAgain" class="link-btn small" type="button">מספר אחר או קוד חדש</button>
+          </div>
+        </div>
+
+        <p id="linkError" class="notice notice-error" hidden></p>
+        <p class="muted small wa-fine">החיבור לא רשמי מטעם וואטסאפ. התמלול נעשה באמצעות OpenAI, והשמע עצמו לא נשמר.</p>
+      </section>
+
+      <!-- ===== connected ===== -->
+      <section id="accountCard" class="card wa-account" hidden>
+        <div class="acct">
+          <span id="acctAvatar" class="avatar" aria-hidden="true"></span>
+          <div class="acct-text">
+            <strong id="acctName"></strong>
+            <span id="acctPhone" class="muted small" dir="ltr"></span>
+          </div>
+          <label class="switch" title="השהיה של כל התמלולים">
+            <input type="checkbox" id="setEnabled">
+            <span class="switch-ui" aria-hidden="true"></span>
+            <span class="switch-label">תמלול פעיל</span>
+          </label>
+        </div>
+        <div class="kpis">
+          <div><span id="kpiCount" class="kpi-num">0</span><span class="kpi-label">הודעות החודש</span></div>
+          <div><span id="kpiMinutes" class="kpi-num">0</span><span class="kpi-label">דקות שתומללו</span></div>
+          <div><span id="kpiLeft" class="kpi-num">–</span><span class="kpi-label">דקות נשארו בחשבון</span></div>
+        </div>
+        <div class="acct-actions">
+          <span id="groupNote" class="muted small"></span>
+          <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">ניתוק הוואטסאפ</button>
+        </div>
+      </section>
+
+      <!-- ===== settings ===== -->
+      <section id="settingsCard" class="card wa-settings">
+        <div class="wa-card-head">
+          <span class="wa-step">02</span>
+          <div>
+            <h2>מה מתמללים, ולאן שולחים</h2>
+            <p class="muted small"><span id="saveState" class="save-state" aria-live="polite">השינויים נשמרים לבד</span></p>
+          </div>
+        </div>
+
+        <fieldset class="block" id="privBlock">
+          <legend>שיחות פרטיות</legend>
+          <div class="seg" role="radiogroup" aria-label="אילו שיחות פרטיות" data-name="private.mode">
+            <button type="button" role="radio" data-v="all">כל השיחות</button>
+            <button type="button" role="radio" data-v="only">רק שיחות שאבחר</button>
+            <button type="button" role="radio" data-v="except">הכול חוץ מ…</button>
+            <button type="button" role="radio" data-v="off">כבוי</button>
+          </div>
+          <div class="picker" data-kind="private" hidden></div>
+          <div class="deliver" data-for="private">
+            <p class="field-label">לאן התמלול מגיע</p>
+            <div class="choices" role="radiogroup" data-name="private.deliver">
+              <button type="button" role="radio" data-v="hidden"><b>בשיחה, רק אני רואה</b><span>מופיע מתחת להודעה הקולית אצלכם בטלפון. הצד השני לא מקבל אותו.</span><em class="tag">ניסיוני</em></button>
+              <button type="button" role="radio" data-v="tamlulim"><b>בקבוצת "תמלולים"</b><span>קבוצה פרטית שלכם, עם שם השולח והשעה.</span></button>
+              <button type="button" role="radio" data-v="chat"><b>בשיחה, לשני הצדדים</b><span>תשובה להודעה הקולית. גם הצד השני רואה.</span></button>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="block" id="groupBlock">
+          <legend>קבוצות</legend>
+          <div class="seg" role="radiogroup" aria-label="אילו קבוצות" data-name="groups.mode">
+            <button type="button" role="radio" data-v="all">כל הקבוצות</button>
+            <button type="button" role="radio" data-v="only">רק קבוצות שאבחר</button>
+            <button type="button" role="radio" data-v="except">הכול חוץ מ…</button>
+            <button type="button" role="radio" data-v="off">כבוי</button>
+          </div>
+          <div class="picker" data-kind="groups" hidden></div>
+          <div class="deliver" data-for="groups">
+            <p class="field-label">לאן התמלול מגיע</p>
+            <div class="choices" role="radiogroup" data-name="groups.deliver">
+              <button type="button" role="radio" data-v="hidden"><b>בקבוצה, רק אני רואה</b><span>מתחת להודעה הקולית, אצלכם בלבד.</span><em class="tag">ניסיוני</em></button>
+              <button type="button" role="radio" data-v="tamlulim"><b>בקבוצת "תמלולים"</b><span>עם שם הקבוצה, השולח והשעה.</span></button>
+              <button type="button" role="radio" data-v="chat"><b>בקבוצה, לכולם</b><span>תשובה להודעה הקולית. כל חברי הקבוצה רואים.</span></button>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="block">
+          <legend>עוד</legend>
+          <div class="rows">
+            <label class="switch row">
+              <input type="checkbox" id="setOwn">
+              <span class="switch-ui" aria-hidden="true"></span>
+              <span class="switch-label">גם הודעות קוליות שאני שולח<span class="muted small d-block">שימושי כדי לתמלל הקלטה: שולחים אותה ל"הודעה לעצמי"</span></span>
+            </label>
+            <div class="row">
+              <span class="row-label">מודל תמלול</span>
+              <div class="seg seg-sm" role="radiogroup" data-name="model">
+                <button type="button" role="radio" data-v="fast">מהיר</button>
+                <button type="button" role="radio" data-v="strong">מדויק</button>
+              </div>
+              <span id="modelNote" class="muted small"></span>
+            </div>
+            <div class="row">
+              <label class="row-label" for="setLang">שפת ההודעות</label>
+              <select id="setLang"></select>
+            </div>
+            <div class="row">
+              <label class="row-label" for="setMax">הודעה ארוכה מ־</label>
+              <input id="setMax" type="range" min="1" max="30" step="1">
+              <span id="setMaxOut" class="muted small"></span>
+            </div>
+          </div>
+        </fieldset>
+      </section>
+
+      <!-- ===== history ===== -->
+      <section id="historyCard" class="card">
+        <div class="wa-card-head">
+          <span class="wa-step">03</span>
+          <div><h2>תמלולים אחרונים</h2><p class="muted small">ההודעות האחרונות שעברו כאן, עם מה שירד מהמכסה.</p></div>
+          <button id="clearHistory" class="link-btn small" type="button" hidden>ניקוי</button>
+        </div>
+        <ul id="history" class="wa-history"></ul>
+        <p id="historyEmpty" class="muted center">עוד אין כאן כלום. הודעה קולית הבאה תופיע כאן.</p>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="https://login.reembir.com/sdk.js"></script>
+  <script type="module" src="whatsapp.js"></script>
+</body>
+</html>

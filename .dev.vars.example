@@ -1,2 +1,6 @@
 OPENAI_API_KEY=sk-...
 ADMIN_EMAILS=you@example.com
+
+# WhatsApp voice messages (testing): see tools/whatsapp-bridge/README.md
+# WA_ALLOWED_EMAILS=you@example.com
+# WA_BRIDGE_TOKEN=

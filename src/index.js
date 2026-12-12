@@ -6,6 +6,7 @@ import { translate, TRANSLATE_LANGS } from './translate.js';
 import { sendTranscriptEmail, sendFolderEmail } from './mail.js';
 import { authenticate, userPlan, clientId } from './sso.js';
 import { adminManifest, adminAction } from './admin.js';
+import { waRoute, waBridgeRoute, waAllowed } from './whatsapp.js';
 import { uploadFile, summarize, summaryLevel, addonLeft, MAX_FILE_BYTES } from './summary.js';
 import { SUMMARY_STYLES, SUMMARY_LEVELS, ADDON_FILE_PAGES } from './plans.js';
 
@@ -50,13 +51,21 @@ async function route(request, env, url) {
   const method = request.method;
 
   if (path === '/api/config' && method === 'GET') return json(publicConfig(env));
+  // The WhatsApp bridge (tools/whatsapp-bridge) signs its requests with WA_BRIDGE_TOKEN, not a user's sign-in.
+  if (path.startsWith('/api/wa/bridge/')) return waBridgeRoute(request, env, url, getStore(env), { json, entitlement, extraTotals });
 
   const user = await authenticate(request, env, { fresh: url.searchParams.get('fresh') === '1' });
   if (!user) return json({ error: 'unauthorized', message: 'צריך להתחבר' }, 401);
   const store = getStore(env);
   await store.touchUser(user.email, user.name);
 
-  if (path === '/api/me' && method === 'GET') return json(await accountState(env, store, user));
+  if (path === '/api/me' && method === 'GET') {
+    const state = await accountState(env, store, user);
+    // WhatsApp voice messages (src/whatsapp.js): only for who may see it; their plan is kept for the bridge.
+    if (waAllowed(env, user)) { state.whatsapp = true; await store.waSnapshot(user.email, user.access); }
+    return json(state);
+  }
+  if (path === '/api/wa' || path.startsWith('/api/wa/')) return waRoute(request, env, url, store, user, { json, entitlement, extraTotals });
   // No verified phone (and reem.bi holds the plans back): nothing that costs minutes works. The saved library does.
   if (user.access?.phone_restricted && ['/api/transcribe', '/api/youtube', '/api/drive/file', '/api/summary/file', '/api/summarize', '/api/translate', '/api/email', '/api/email/folder'].includes(path)) {
     return json({ error: 'phone_required', message: 'כדי לתמלל צריך לאמת מספר טלפון בחשבון שלכם (login.reembir.com)' }, 403);
