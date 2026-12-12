@@ -3,6 +3,7 @@
 // site to be transcribed. See README.md. Settings come from the environment (or a .env file, see .env.example).
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -140,6 +141,27 @@ async function sayHello(url) {
   }
 }
 
+// One copy at a time: two would connect with the same keys, push each other off, and WhatsApp may unlink the device.
+async function lock() {
+  const file = path.join(DATA_DIR, 'bridge.pid');
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const other = Number(await fs.readFile(file, 'utf8').catch(() => 0));
+  if (other && other !== process.pid) {
+    let alive = false;
+    try { process.kill(other, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+    if (alive) {
+      console.error(`The bridge is already running (process ${other}). Close the other window first (if no other window is open, delete data/bridge.pid).`);
+      process.exit(1);
+    }
+  }
+  await fs.writeFile(file, String(process.pid));
+  process.on('exit', () => { try { if (Number(readFileSync(file, 'utf8')) === process.pid) unlinkSync(file); } catch {} });
+}
+
+await lock();
+// Linked accounts reconnect first, before anything else, so the site never sees them as "not linked".
+await restore();
+
 server.listen(PORT, async () => {
   logger.info({ port: PORT, data: DATA_DIR }, 'whatsapp bridge started');
   let url;
@@ -148,7 +170,14 @@ server.listen(PORT, async () => {
   setInterval(() => sayHello(url), 60000);
   // Settings changed on the site reach a running bridge within a few minutes even if the push was missed.
   setInterval(() => { for (const s of sessions.values()) if (s.state === 'open') s.refreshSettings(); }, 5 * 60000);
-  await restore();
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { logger.info('stopping'); process.exit(0); });
+// Stopping (Ctrl+C) disconnects without unlinking, and lets the last key updates reach the disk.
+let stopping = false;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, async () => {
+  if (stopping) return;
+  stopping = true;
+  logger.info('stopping (the WhatsApp link stays; the next start reconnects)');
+  await Promise.all([...sessions.values()].map(s => s.shutdown().catch(() => {})));
+  setTimeout(() => process.exit(0), 1500);
+});

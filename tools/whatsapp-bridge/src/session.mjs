@@ -39,10 +39,11 @@ export class Session {
   /** What the dashboard shows. */
   view() {
     const me = this.sock?.user;
+    const state = this.state === 'idle' && this.registered ? 'connecting' : this.state;
     return {
-      state: this.state,
-      qr: this.state === 'qr' ? this.qr : null,
-      code: this.state === 'code' ? this.code : null,
+      state,
+      qr: state === 'qr' ? this.qr : null,
+      code: state === 'code' ? this.code : null,
       error: this.error,
       phone: me ? jidDecode(me.id)?.user || null : null,
       name: me?.name || me?.notify || null,
@@ -58,7 +59,8 @@ export class Session {
     this.saveTimer = setTimeout(() => fs.writeFile(this.metaFile, JSON.stringify(this.meta)).catch(() => {}), 1500);
   }
   async isRegistered() {
-    try { return !!JSON.parse(await fs.readFile(path.join(this.authDir, 'creds.json'), 'utf8')).registered; } catch { return false; }
+    try { this.registered = !!JSON.parse(await fs.readFile(path.join(this.authDir, 'creds.json'), 'utf8')).registered; } catch { this.registered = false; }
+    return this.registered;
   }
 
   async refreshSettings() {
@@ -81,8 +83,16 @@ export class Session {
   /** Starts linking anew. method: 'qr' | 'code'. Resolves when there is something to show (a QR or a code). */
   async link(method, phone) {
     if (this.state === 'open') return this.view();
+    // Already linked (just not connected yet, e.g. right after a restart): connect with the saved keys. Throwing them
+    // away here would unlink the device from the phone.
+    if (this.state !== 'logged_out' && (await this.isRegistered())) {
+      if (!this.sock) await this.connect();
+      for (let i = 0; i < 60 && this.state === 'connecting'; i++) await sleep(250);
+      return this.view();
+    }
     await this.close();
     await fs.rm(this.authDir, { recursive: true, force: true });
+    this.registered = false;
     this.stopped = false;
     this.error = null;
     this.retries = 0;
@@ -110,6 +120,13 @@ export class Session {
     this.state = 'idle';
     this.worker.linked(this.sid, null, null).catch(() => {});
     return this.view();
+  }
+
+  /** Disconnects without unlinking (the bridge is stopping): the keys stay, and the next start reconnects. */
+  async shutdown() {
+    clearTimeout(this.saveTimer);
+    await fs.writeFile(this.metaFile, JSON.stringify(this.meta)).catch(() => {});
+    await this.close();
   }
 
   async close() {
@@ -181,10 +198,22 @@ export class Session {
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       const registered = await this.isRegistered();
+      this.logger.info({ sid: this.sid, code, reason: DisconnectReason[code] || u.lastDisconnect?.error?.message }, 'whatsapp connection closed');
+      if (code === DisconnectReason.connectionReplaced) {
+        // Another copy of the bridge (or another program) connected with the same keys. Reconnecting would make the
+        // two fight, and WhatsApp may then unlink the device.
+        await this.close();
+        this.state = 'error';
+        this.error = 'החיבור נלקח על ידי עותק אחר של השירות. סגרו חלונות כפולים והפעילו מחדש';
+        this.logger.error({ sid: this.sid }, 'another copy of the bridge is connected with this account: stop it, then restart this one');
+        return;
+      }
       if (code === DisconnectReason.loggedOut) {
+        this.logger.warn({ sid: this.sid }, 'WhatsApp unlinked this device (from the phone, or it was not used for a long time)');
         // Unlinked from the phone (or never linked).
         await this.close();
         await fs.rm(this.authDir, { recursive: true, force: true });
+        this.registered = false;
         this.state = registered ? 'logged_out' : 'expired';
         if (registered) this.worker.linked(this.sid, null, null).catch(() => {});
         return;
