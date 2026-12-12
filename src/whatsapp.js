@@ -222,7 +222,7 @@ export async function waRoute(request, env, url, store, user, h) {
       return json({ error: 'bad_phone', message: 'מספר הטלפון לא נראה תקין. כתבו אותו עם קידומת המדינה, למשל 972501234567' }, 400);
     }
     if (!(await store.allowEmail('walink:' + user.email, 30))) return json({ error: 'rate_limited', message: 'יותר מדי ניסיונות חיבור היום. נסו שוב מחר' }, 429);
-    const r = await callBridge(env, store, `/sessions/${sid}/link`, { method: 'POST', body: { method: body.method === 'code' ? 'code' : 'qr', phone }, timeout: 25000 });
+    const r = await callBridge(env, store, `/sessions/${sid}/link`, { method: 'POST', body: { method: body.method === 'code' ? 'code' : 'qr', phone }, timeout: 15000 });
     if (r.offline) return json(OFFLINE, 503);
     if (r.error) return json({ error: r.error, message: r.message || 'החיבור לא הצליח. נסו שוב' }, r.status >= 500 ? 502 : 400);
     return json(r.data);

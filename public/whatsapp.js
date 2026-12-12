@@ -60,7 +60,7 @@ async function load() {
   settings = data.settings;
   $('app').hidden = false;
   render();
-  if (['qr', 'code', 'connecting'].includes(data.session?.state)) startPolling();
+  if (['starting', 'qr', 'code', 'connecting'].includes(data.session?.state)) startPolling();
 }
 
 // ---------- rendering ----------
@@ -91,12 +91,17 @@ function render() {
 function renderLink(s) {
   if (!renderLink.tab) selectTab(isPhone() ? 'code' : 'qr');
   const st = s?.state || 'idle';
+  // "starting": the bridge is getting the QR or the code from WhatsApp (a few seconds); the page keeps asking.
+  const startingQr = st === 'starting' && s.method !== 'code';
+  const startingCode = st === 'starting' && s.method === 'code';
   // QR
-  $('qrIdle').hidden = !(st === 'idle' || st === 'logged_out' || st === 'error' || (st === 'code'));
+  $('qrIdle').hidden = !(st === 'idle' || st === 'logged_out' || st === 'error' || st === 'code' || startingCode);
   $('qrImg').hidden = st !== 'qr';
   if (st === 'qr' && s.qr && $('qrImg').src !== s.qr) $('qrImg').src = s.qr;
   $('qrExpired').hidden = st !== 'expired';
-  $('qrWait').hidden = true;
+  $('qrWait').hidden = !startingQr;
+  $('codeBtn').disabled = startingCode;
+  $('codeBtn').textContent = startingCode ? 'מבקשים קוד…' : 'קבלת קוד';
   // Code
   $('codeOut').hidden = st !== 'code';
   $('codeForm').hidden = st === 'code';
@@ -267,7 +272,6 @@ async function startLink(method) {
   } catch (e) {
     show('linkError', e.message);
     $('qrWait').hidden = true; $('qrIdle').hidden = false;
-  } finally {
     $('codeBtn').disabled = false;
     $('codeBtn').textContent = 'קבלת קוד';
   }
@@ -287,12 +291,13 @@ function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
 
 function startPolling() {
   clearInterval(pollTimer);
-  let n = 0;
+  let n = 0, misses = 0;
   pollTimer = setInterval(async () => {
     if (++n > 160) { stopPolling(); return; } // ~7 minutes
     if (document.hidden) return;
     try {
       const s = await api('/api/wa/session');
+      misses = 0;
       const was = data.session?.state;
       data.session = s;
       if (s.state === 'open') {
@@ -301,12 +306,13 @@ function startPolling() {
         await load();
         return;
       }
-      if (!['qr', 'code', 'connecting'].includes(s.state)) stopPolling();
+      if (!['starting', 'qr', 'code', 'connecting'].includes(s.state)) stopPolling();
       if (was !== s.state || s.state === 'qr') render();
     } catch (e) {
-      if (e.code === 'offline') { data.online = false; render(); stopPolling(); }
+      // One missed answer can be a hiccup of the tunnel; three in a row means the service is off.
+      if (e.code === 'offline' && ++misses >= 3) { data.online = false; render(); stopPolling(); }
     }
-  }, 2500);
+  }, 2000);
 }
 
 // ---------- settings ----------

@@ -44,6 +44,7 @@ export class Session {
       state,
       qr: state === 'qr' ? this.qr : null,
       code: state === 'code' ? this.code : null,
+      method: state === 'starting' ? this.method : null,
       error: this.error,
       phone: me ? jidDecode(me.id)?.user || null : null,
       name: me?.name || me?.notify || null,
@@ -87,7 +88,6 @@ export class Session {
     // away here would unlink the device from the phone.
     if (this.state !== 'logged_out' && (await this.isRegistered())) {
       if (!this.sock) await this.connect();
-      for (let i = 0; i < 60 && this.state === 'connecting'; i++) await sleep(250);
       return this.view();
     }
     await this.close();
@@ -97,10 +97,15 @@ export class Session {
     this.error = null;
     this.retries = 0;
     this.pairing = method === 'code' ? { phone, requested: false } : null;
-    await this.connect();
-    // Wait (up to 20 s) for the first QR or the code.
-    for (let i = 0; i < 80 && !['qr', 'code', 'open', 'error', 'expired'].includes(this.state); i++) await sleep(250);
-    if (this.state === 'connecting') { this.state = 'error'; this.error = 'WhatsApp לא ענה. נסו שוב'; }
+    this.method = method;
+    // Answer at once with "starting": the QR or the code arrives a few seconds later, and the page asks again until
+    // it's there. (Holding the request open until then took longer than the site waits.)
+    this.state = 'starting';
+    const attempt = this.attempt = (this.attempt || 0) + 1;
+    this.connect().catch(e => { this.state = 'error'; this.error = 'החיבור לוואטסאפ נכשל. נסו שוב'; this.logger.error(e); });
+    setTimeout(() => {
+      if (this.attempt === attempt && this.state === 'starting') { this.state = 'error'; this.error = 'WhatsApp לא ענה. נסו שוב'; this.close(); }
+    }, 40000);
     return this.view();
   }
 
@@ -141,7 +146,7 @@ export class Session {
     this.stopped = false;
     await fs.mkdir(this.authDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-    this.state = 'connecting';
+    if (this.state !== 'starting') this.state = 'connecting';
     const sock = makeWASocket({
       auth: state,
       logger: this.logger.child({ sid: this.sid }, { level: process.env.BAILEYS_LOG_LEVEL || 'warn' }),
