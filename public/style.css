@@ -423,3 +423,6 @@ th, td { text-align: start; padding: 8px; border-bottom: 1px solid var(--rule); 
 .auth-spin[hidden] { display: none; }
 @keyframes authspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .auth-spin { animation-duration: 2s; } }
+
+.partner-gets { margin: 8px 0 12px; padding-inline-start: 18px; line-height: 1.7; }
+#partnerLink { text-transform: none; }

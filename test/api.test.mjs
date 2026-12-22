@@ -34,7 +34,7 @@ function accessFor(email) {
     packs: { eligible: PACK_PLANS.includes(planId), totals: a.packs ? { minutes: a.packs } : {}, count: a.packs ? 1 : 0 },
     rewards: { totals: { ...(a.bonus ? { minutes: a.bonus } : {}), ...(a.addons || {}) }, count: a.bonus ? 1 : 0 },
     affiliate: a.affiliate || null,
-    affiliate_program: a.program || null,
+    affiliate_program: a.program || null, partner_offer: a.offer || null,
     ...(a.phone ? { phone_blocked: true, phone_restricted: true, plan: null, features: {} } : {}),
   };
 }
@@ -372,6 +372,12 @@ test('partner program: gift minutes work on every plan, and a partner sees their
   dash[user].program.self_join = true;
   assert.deepEqual((await me(user, true)).partnerProgram, { label: 'מתנה: 30 דקות', rewardMinutes: 300, rewardOn: 'paid' });
 
+  assert.equal((await me(user, true)).partnerDisplay, null, 'an older reem.bi: the plain texts');
+  dash[user].offer = { code: 'DANA', type: 'percent', label: 'x', expires_at: 1800000000 };
+  assert.deepEqual((await me(user, true)).partnerOffer, { code: 'DANA', expiresAt: 1800000000000 });
+  const display = { join: { title: 'x', friend: { what: 'מתנה: 30 דקות', when: 'מיד עם ההרשמה' }, partner: null }, mine: { stats: false } };
+  dash[user].program.display = display;
+  assert.deepEqual((await me(user, true)).partnerDisplay, display, 'what the dashboard chose reaches the page');
   dash[user].affiliate = { code: 'DANA', link: 'https://login.reembir.com/join/DANA', active: true, referrals: 2, paid: 1 };
   m = await me(user, true);
   assert.equal(m.affiliate.link, 'https://login.reembir.com/join/DANA');

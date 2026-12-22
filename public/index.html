@@ -89,14 +89,16 @@
       </div>
 
       <div id="partnerJoin" class="card partner" hidden>
-        <h2>תוכנית השותפים</h2>
+        <h2 id="partnerJoinTitle">תוכנית השותפים</h2>
         <p id="partnerJoinText" class="muted small"></p>
+        <ul id="partnerJoinGets" class="partner-gets" hidden></ul>
         <button id="partnerJoinBtn" class="btn btn-primary">הצטרפות וקבלת קישור אישי</button>
       </div>
 
       <div id="partnerBox" class="card partner" hidden>
-        <h2>הקישור שלך לשיתוף</h2>
-        <p class="muted small">מי שנרשם לתמלולי לראשונה דרך הקישור נרשם כחבר שהבאת. הקוד שלך: <b id="partnerCode" dir="ltr"></b></p>
+        <h2 id="partnerTitle">הקישור שלך לשיתוף</h2>
+        <p class="muted small"><span id="partnerText"></span><span id="partnerCodeRow"> הקוד שלך: <b id="partnerCode" dir="ltr"></b></span></p>
+        <ul id="partnerGets" class="partner-gets" hidden></ul>
         <div class="coupon">
           <input id="partnerLink" type="text" readonly dir="ltr" aria-label="הקישור שלך">
           <button id="partnerCopy" class="btn btn-ghost">העתקה</button>

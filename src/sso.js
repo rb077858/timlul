@@ -54,7 +54,7 @@ export function userPlan(env, user) {
     return {
       plan: { key: 'phone', name: 'נדרש אימות טלפון', credits: 0, strong: false, email: false, summary: 0, diarize: false, translate: false },
       addons: { summaries: 0, files: 0 }, expiresAt: null, subscription: null,
-      packs: { eligible: false, bought: 0, bonus: 0 }, affiliate: null, affiliateProgram: null, phoneRequired: true,
+      packs: { eligible: false, bought: 0, bonus: 0 }, affiliate: null, affiliateProgram: null, partnerOffer: null, phoneRequired: true,
     };
   }
   const id = access.plan?.id || '';
@@ -83,6 +83,8 @@ export function userPlan(env, user) {
     packs: { eligible: !!p.eligible && !plan.unlimited, bought: minutes(p.totals?.minutes), bonus },
     // The user's own partner code and link, when they are a partner.
     affiliate: access.affiliate && typeof access.affiliate === 'object' ? access.affiliate : null,
+    // Came through a partner and the discount is still waiting (20 days, once): { code, type, label, partner, expires_at }.
+    partnerOffer: access.partner_offer && access.partner_offer.code ? access.partner_offer : null,
     // The site's partner program while it's on: { self_join, label, reward, reward_on }.
     affiliateProgram: access.affiliate_program && typeof access.affiliate_program === 'object' ? access.affiliate_program : null,
   };

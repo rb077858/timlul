@@ -175,6 +175,19 @@ function renderQuota() {
 
 // The partner program is switched on and off in reem.bi (dashboard → Partners), not here.
 
+// What each side gets and when, as chosen in the dashboard for this screen.
+function renderGets(id, view) {
+  const rows = [['אתם מקבלים', view?.partner], ['החבר שלכם מקבל', view?.friend]].filter(([, g]) => g && g.what);
+  $(id).hidden = !rows.length;
+  $(id).replaceChildren(...rows.map(([who, g]) => {
+    const li = document.createElement('li');
+    const b = document.createElement('b');
+    b.textContent = who + ': ';
+    li.append(b, g.what + (g.when ? `, ${g.when}` : ''));
+    return li;
+  }));
+}
+
 // A partner (reem.bi dashboard → Partners) sees their link and code, and who joined through it.
 function renderPartner() {
   renderPartnerJoin();
@@ -184,8 +197,16 @@ function renderPartner() {
   if (box.hidden) return;
   $('partnerLink').value = a.link;
   $('partnerCode').textContent = a.code;
-  $('partnerStats').textContent = a.referrals
-    ? `הצטרפו דרכך ${a.referrals}${a.paid ? `, ${a.paid} מהם עם מנוי או חבילה` : ''}. תודה!`
+  const view = me.partnerDisplay?.mine;
+  $('partnerTitle').textContent = view?.title || 'הקישור שלך לשיתוף';
+  $('partnerText').textContent = view?.text || 'מי שנרשם לתמלולי לראשונה דרך הקישור נרשם כחבר שהבאת.';
+  $('partnerCodeRow').hidden = view?.code === false;
+  renderGets('partnerGets', view);
+  $('partnerStats').hidden = view?.stats === false && view?.paid === false;
+  $('partnerStats').textContent = view?.stats === false
+    ? `${a.paid || 0} מהחברים שהבאתם שילמו.`
+    : a.referrals
+    ? `הצטרפו דרכך ${a.referrals}${a.paid && view?.paid !== false ? `, ${a.paid} מהם עם מנוי או חבילה` : ''}. תודה!`
     : 'עוד לא הצטרפו דרכך. שתפו את הקישור!';
   $('partnerCopy').onclick = () => navigator.clipboard.writeText(a.link).then(() => toast('הקישור הועתק ✓'), () => $('partnerLink').select());
   $('partnerShare').hidden = !navigator.share;
@@ -198,9 +219,13 @@ function renderPartnerJoin() {
   const p = me?.partnerProgram;
   box.hidden = !p || !!me.affiliate;
   if (box.hidden) return;
+  const view = me.partnerDisplay?.join;
+  $('partnerJoinTitle').textContent = view?.title || 'תוכנית השותפים';
+  renderGets('partnerJoinGets', view);
   const parts = [];
-  if (p.label) parts.push(`חברים שמצטרפים דרככם מקבלים: ${p.label}.`);
-  if (p.rewardMinutes) {
+  if (view) parts.push(view.text || 'קבלו קישור אישי ושתפו אותו עם חברים.');
+  else if (p.label) parts.push(`חברים שמצטרפים דרככם מקבלים: ${p.label}.`);
+  if (!view && p.rewardMinutes) {
     parts.push(`ואתם מקבלים ${p.rewardMinutes.toLocaleString('he-IL')} דקות תמלול ${p.rewardOn === 'paid' ? 'על כל חבר שנרשם למנוי או קונה חבילה' : 'על כל חבר שמצטרף'}.`);
   }
   $('partnerJoinText').textContent = parts.join(' ') || 'קבלו קישור אישי לשיתוף עם חברים.';
@@ -786,14 +811,26 @@ function bindCoupon() {
   $('couponInput').onkeydown = e => { if (e.key === 'Enter') applyCoupon($('couponInput').value); };
 }
 
-function applyPendingCoupon() {
+// A code from the address, or else the discount of the partner who brought them: it waits 20 days, and is applied on every visit.
+async function applyPendingCoupon() {
   let code = null;
   try { code = sessionStorage.getItem(PENDING_COUPON); sessionStorage.removeItem(PENDING_COUPON); } catch { /* ignore */ }
   if (code) {
     $('couponRow').hidden = false; $('couponToggle').hidden = true;
     $('couponInput').value = code;
-    applyCoupon(code);
+    await applyCoupon(code);
   }
+  const offer = me?.partnerOffer;
+  if (!offer || coupon?.code === offer.code) return showOfferEnd();
+  if (coupon) return; // another code they came with works: theirs to choose
+  $('couponRow').hidden = false; $('couponToggle').hidden = true;
+  $('couponInput').value = offer.code;
+  await applyCoupon(offer.code);
+  showOfferEnd();
+}
+
+function showOfferEnd() {
+  if (coupon && coupon.code === me?.partnerOffer?.code) $('couponMsg').append(` ההנחה שלך בתוקף עד ${fmtDate(me.partnerOffer.expiresAt)}.`);
 }
 
 function couponMessage(text, isError) {

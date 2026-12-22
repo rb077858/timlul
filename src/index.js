@@ -166,8 +166,8 @@ function publicConfig(env) {
 
 // The minutes renew at the start of every calendar month.
 async function entitlement(env, store, user) {
-  const { plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons, phoneRequired } = userPlan(env, user);
-  return { phoneRequired, plan, expiresAt, subscription, packs, affiliate, affiliateProgram, addons, periodStart: monthStart(), periodEnd: nextMonthStart() };
+  const { plan, expiresAt, subscription, packs, affiliate, affiliateProgram, partnerOffer, addons, phoneRequired } = userPlan(env, user);
+  return { phoneRequired, plan, expiresAt, subscription, packs, affiliate, affiliateProgram, partnerOffer, addons, periodStart: monthStart(), periodEnd: nextMonthStart() };
 }
 
 // Extra minutes (packs + partner-program gifts) form one pool, used after the monthly quota.
@@ -211,6 +211,10 @@ async function accountState(env, store, user) {
       rewardMinutes: Number(ent.affiliateProgram.reward?.minutes) > 0 ? Number(ent.affiliateProgram.reward.minutes) : 0,
       rewardOn: ent.affiliateProgram.reward_on === 'paid' ? 'paid' : 'signup',
     } : null,
+    // The discount of the partner who brought them, while it waits (20 days, once): the page applies it on every visit.
+    partnerOffer: ent.partnerOffer ? { code: String(ent.partnerOffer.code), expiresAt: ent.partnerOffer.expires_at * 1000 } : null,
+    // What each partner screen shows, chosen there too: { join, mine } (null until reem.bi sends it: the plain texts stay).
+    partnerDisplay: ent.affiliateProgram?.display || null,
     periodEnd: ent.periodEnd,
     planExpiresAt: ent.expiresAt,
     subscription: ent.subscription,
