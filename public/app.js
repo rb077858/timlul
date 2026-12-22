@@ -173,15 +173,13 @@ function renderQuota() {
   applyFeatures();
 }
 
-// The partner program is off on this site for now: set to true to show the join card and a
-// partner's link again (the program itself is managed in reem.bi: dashboard → Partners).
-const PARTNERS = false;
+// The partner program is switched on and off in reem.bi (dashboard → Partners), not here.
 
 // A partner (reem.bi dashboard → Partners) sees their link and code, and who joined through it.
 function renderPartner() {
   renderPartnerJoin();
   const box = $('partnerBox');
-  const a = PARTNERS ? me?.affiliate : null;
+  const a = me?.affiliate;
   box.hidden = !a || !a.active;
   if (box.hidden) return;
   $('partnerLink').value = a.link;
@@ -197,7 +195,7 @@ function renderPartner() {
 // Not a partner yet, and the program is open to everyone: a card to join (a random code is made).
 function renderPartnerJoin() {
   const box = $('partnerJoin');
-  const p = PARTNERS ? me?.partnerProgram : null;
+  const p = me?.partnerProgram;
   box.hidden = !p || !!me.affiliate;
   if (box.hidden) return;
   const parts = [];
